@@ -6,7 +6,11 @@ import { buildMime } from './mime.util.js';
 /** Only the mailer's validation creates messages: a hand-built one could carry a line break into a header. */
 const CREATE = Symbol('MailMessage.create');
 
-/** @internal What `MailMessage` is built from, after validation. */
+/**
+ * What `MailMessage` is built from, after validation. Not exported from the
+ * package, but the constructor's declaration names it, so it stays in the
+ * built declarations.
+ */
 export interface MailMessageInit {
   messageId: string;
   date: Date;
@@ -57,7 +61,11 @@ export class MailMessage {
   readonly template?: string;
   #mime?: Buffer;
 
-  /** @internal Built by the mailer, which validates every field first. */
+  /**
+   * Built by the mailer, which validates every field first. Kept in the
+   * built declarations, where the token no application has keeps it from
+   * being called: without it, the class would look constructible.
+   */
   constructor(init: MailMessageInit, token: typeof CREATE) {
     if (token !== CREATE) {
       throw new TypeError('MailMessage is created by the mailer; use Mailer#render() to build one');
