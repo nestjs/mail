@@ -6,6 +6,8 @@ export type {
   MailBackoffOptions,
   MailModuleAsyncOptions,
   MailModuleOptions,
+  MailModuleRootOptions,
+  MailModuleStructure,
   MailOptionsFactory,
   MailRetryOptions,
 } from './interfaces/index.js';
@@ -47,6 +49,7 @@ export type {
 // Transports
 export { MailTransport } from './transports/mail.transport.js';
 export { SmtpTransport } from './smtp/smtp.transport.js';
+export type { SmtpAuth } from './smtp/smtp-connection.js';
 export { ResendTransport } from './transports/resend.transport.js';
 export { PostmarkTransport } from './transports/postmark.transport.js';
 export { SendGridTransport } from './transports/sendgrid.transport.js';
