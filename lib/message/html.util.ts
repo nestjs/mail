@@ -41,7 +41,7 @@ export function escapeHtml(text: string): string {
 /**
  * An auto-escaping template tag. Every interpolated value is escaped unless it is
  * `SafeHtml` itself (a nested `html` template, or `unsafeHtml()`); arrays are
- * rendered item by item; `null`, `undefined` and `false` render nothing, so
+ * rendered item by item; `null`, `undefined`, `false` and `''` render nothing, so
  * `${order.gift && html`...`}` works.
  *
  * ```ts
@@ -53,15 +53,18 @@ export function escapeHtml(text: string): string {
  * right after `=` (`<a href=${url}>`, where a space in the value would start a new
  * attribute) or between attributes (`<a ${attrs}>`, where escaping doesn't stop
  * `onclick=x` from becoming an attribute). Attributes built at runtime go through a
- * nested `html` template or `unsafeHtml()`. Escaping can't make a URL safe: check that
+ * nested `html` template or `unsafeHtml()`, and may be left out the same way:
+ * `<a ${external && html`target="_blank"`}>`. Escaping can't make a URL safe: check that
  * links built from user input are `https:` URLs.
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): SafeHtml {
   let out = strings[0];
   for (let i = 0; i < values.length; i++) {
-    if (htmlContext(out) === 'tag' && !isSafeHtml(values[i])) {
+    const unquoted = /=\s*$/.test(strings[i]);
+    // Between attributes, a value that renders nothing adds none: `<a ${external && html`target="_blank"`}>`
+    if (htmlContext(out) === 'tag' && !isSafeHtml(values[i]) && (unquoted || !isNothing(values[i]))) {
       throw new TypeError(
-        /=\s*$/.test(strings[i])
+        unquoted
           ? `html: quote the attribute value that interpolation #${i + 1} goes into ` +
             `(write attr="\${value}", not attr=\${value})`
           : `html: interpolation #${i + 1} is inside a tag but not in a quoted attribute value, ` +
@@ -123,8 +126,13 @@ export function unsafeHtml(value: string): SafeHtml {
   return safe(value);
 }
 
+/** `null`, `undefined`, `false` and `''`: what renders as nothing. */
+function isNothing(value: HtmlValue): value is null | undefined | false | '' {
+  return value === null || value === undefined || value === false || value === '';
+}
+
 function render(value: HtmlValue): string {
-  if (value === null || value === undefined || value === false) {
+  if (isNothing(value)) {
     return '';
   }
   if (isSafeHtml(value)) {
