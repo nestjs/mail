@@ -475,7 +475,7 @@ describe('html template', () => {
     expect(html`<p>${null}${undefined}${gift && html`<b>gift</b>`}${0}${12.5}</p>`.value).toBe('<p>012.5</p>');
   });
 
-  it('renders null, undefined and false as nothing inside a tag too, so a nested template can add attributes', () => {
+  it("renders null, undefined, false and '' as nothing inside a tag too, so a nested template can add attributes", () => {
     const button = (label: string, attributes?: SafeHtml) => html`<a class="button" ${attributes}>${label}</a>`;
     expect(button('Track').value).toBe('<a class="button" >Track</a>');
     expect(button('Track', html`href="/orders/42"`).value).toBe('<a class="button" href="/orders/42">Track</a>');
@@ -483,8 +483,11 @@ describe('html template', () => {
     const striped = false;
     expect(html`<tr ${striped && html`bgcolor="#f6f6f6"`}><td>Dune</td></tr>`.value).toBe('<tr ><td>Dune</td></tr>');
     expect(html`<td ${null}>x</td>`.value).toBe('<td >x</td>');
+    const website = '';
+    expect(html`<a ${website && html`href="${website}"`}>site</a>`.value).toBe('<a >site</a>');
     // An unquoted attribute value is still refused, empty or not
     expect(() => html`<a href=${undefined}>x</a>`).toThrow(/quote the attribute/);
+    expect(() => html`<a href=${''}>x</a>`).toThrow(/quote the attribute/);
   });
 
   it('takes unsafeHtml as is, and only that', () => {

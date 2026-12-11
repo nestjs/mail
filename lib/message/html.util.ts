@@ -41,7 +41,7 @@ export function escapeHtml(text: string): string {
 /**
  * An auto-escaping template tag. Every interpolated value is escaped unless it is
  * `SafeHtml` itself (a nested `html` template, or `unsafeHtml()`); arrays are
- * rendered item by item; `null`, `undefined` and `false` render nothing, so
+ * rendered item by item; `null`, `undefined`, `false` and `''` render nothing, so
  * `${order.gift && html`...`}` works.
  *
  * ```ts
@@ -126,9 +126,9 @@ export function unsafeHtml(value: string): SafeHtml {
   return safe(value);
 }
 
-/** `null`, `undefined` and `false`: what renders as nothing. */
-function isNothing(value: HtmlValue): value is null | undefined | false {
-  return value === null || value === undefined || value === false;
+/** `null`, `undefined`, `false` and `''`: what renders as nothing. */
+function isNothing(value: HtmlValue): value is null | undefined | false | '' {
+  return value === null || value === undefined || value === false || value === '';
 }
 
 function render(value: HtmlValue): string {
