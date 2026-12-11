@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { html, MailMessageError, unsafeHtml } from '../lib/index.js';
+import { html, MailMessageError, type SafeHtml, unsafeHtml } from '../lib/index.js';
 import { parseAddress } from '../lib/message/address.util.js';
 import { quotedPrintable } from '../lib/message/encoding.util.js';
 import { createMailMessage, type NormalizeInput } from '../lib/message/normalize.util.js';
@@ -473,6 +473,18 @@ describe('html template', () => {
   it('renders null, undefined and false as nothing, numbers as text', () => {
     const gift = false;
     expect(html`<p>${null}${undefined}${gift && html`<b>gift</b>`}${0}${12.5}</p>`.value).toBe('<p>012.5</p>');
+  });
+
+  it('renders null, undefined and false as nothing inside a tag too, so a nested template can add attributes', () => {
+    const button = (label: string, attributes?: SafeHtml) => html`<a class="button" ${attributes}>${label}</a>`;
+    expect(button('Track').value).toBe('<a class="button" >Track</a>');
+    expect(button('Track', html`href="/orders/42"`).value).toBe('<a class="button" href="/orders/42">Track</a>');
+
+    const striped = false;
+    expect(html`<tr ${striped && html`bgcolor="#f6f6f6"`}><td>Dune</td></tr>`.value).toBe('<tr ><td>Dune</td></tr>');
+    expect(html`<td ${null}>x</td>`.value).toBe('<td >x</td>');
+    // An unquoted attribute value is still refused, empty or not
+    expect(() => html`<a href=${undefined}>x</a>`).toThrow(/quote the attribute/);
   });
 
   it('takes unsafeHtml as is, and only that', () => {
