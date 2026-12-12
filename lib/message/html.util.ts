@@ -54,8 +54,9 @@ export function escapeHtml(text: string): string {
  * attribute) or between attributes (`<a ${attrs}>`, where escaping doesn't stop
  * `onclick=x` from becoming an attribute). Attributes built at runtime go through a
  * nested `html` template or `unsafeHtml()`, and may be left out the same way:
- * `<a ${external && html`target="_blank"`}>`. Escaping can't make a URL safe: check that
- * links built from user input are `https:` URLs.
+ * `<a ${external && html`target="_blank"`}>`. A value right after a `<` throws too, since
+ * it would start a tag: write `&lt;` for a less-than sign. Escaping can't make a URL safe:
+ * check that links built from user input are `https:` URLs.
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): SafeHtml {
   let out = strings[0];
@@ -67,8 +68,10 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Saf
         unquoted
           ? `html: quote the attribute value that interpolation #${i + 1} goes into ` +
             `(write attr="\${value}", not attr=\${value})`
-          : `html: interpolation #${i + 1} is inside a tag but not in a quoted attribute value, ` +
-            'where escaping cannot protect it (build attributes with a nested html template or unsafeHtml())',
+          : out.endsWith('<')
+            ? `html: interpolation #${i + 1} follows a "<", where it would start a tag (write &lt; for a less-than sign)`
+            : `html: interpolation #${i + 1} is inside a tag but not in a quoted attribute value, ` +
+              'where escaping cannot protect it (build attributes with a nested html template or unsafeHtml())',
       );
     }
 
@@ -85,6 +88,12 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Saf
  * files are checked the same way, on their text without the tags.
  */
 export function htmlContext(out: string): 'text' | 'tag' | 'quoted' {
+  // A value right after a `<` opens a tag when it starts with a letter, unless that `<`
+  // is in a quoted attribute value
+  if (out.endsWith('<')) {
+    return htmlContext(out.slice(0, -1)) === 'quoted' ? 'quoted' : 'tag';
+  }
+
   // The last `<` that opens a tag (a bare `<` in text, as in `a < b`, doesn't)
   let open = out.lastIndexOf('<');
   while (open > 0 && !TAG_START.test(out[open + 1] ?? '')) {

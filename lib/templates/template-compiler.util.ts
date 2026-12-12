@@ -126,7 +126,9 @@ export function compileTemplate(
             start,
             /=\s*$/.test(literal)
               ? `quote the attribute value {{ ${body} }} goes into (write attr="{{ ${body} }}")`
-              : `{{ ${body} }} is inside a tag but not in a quoted attribute value, where escaping can't protect it`,
+              : literal.endsWith('<')
+                ? `{{ ${body} }} follows a "<", where it would start a tag (write &lt; for a less-than sign)`
+                : `{{ ${body} }} is inside a tag but not in a quoted attribute value, where escaping can't protect it`,
           );
         }
         target().push({ type: 'value', path, raw: kind === 'raw', at: at(start) });

@@ -520,6 +520,20 @@ describe('html template', () => {
     expect(html`<p>a < ${'b'} and <!-- ${'c'} --> x</p>`.value).toBe('<p>a < b and <!-- c --> x</p>');
     expect(html`<p>${'x'}</p>`.value).toBe('<p>x</p>');
   });
+
+  it('refuses an interpolation right after a "<", where it would start a tag', () => {
+    const name = 'img src=x onerror=alert(1)';
+    expect(() => html`<p>Ann <${name}></p>`).toThrow('html: interpolation #1 follows a "<", where it would start a tag (write &lt; for a less-than sign)');
+    expect(() => html`<p>${'Ann'} <${'ann@example.com'}></p>`).toThrow(/interpolation #2 follows a "</);
+    expect(() => html`<p>${unsafeHtml('<')}${name}</p>`).toThrow(/follows a "</);
+    expect(() => html`<p>${'a'}<${0}</p>`).toThrow(/follows a "</);
+
+    // As `&lt;`, after a space, in a quoted attribute value, trusted, or rendering nothing, it can't
+    expect(html`<p title="Ann <${name}>">Ann &lt;${name}&gt; a < ${'b'}</p>`.value).toBe(
+      '<p title="Ann <img src=x onerror=alert(1)>">Ann &lt;img src=x onerror=alert(1)&gt; a < b</p>',
+    );
+    expect(html`<${unsafeHtml('b')}>x</b><p>a <${null} b</p>`.value).toBe('<b>x</b><p>a < b</p>');
+  });
 });
 
 describe('text and links', () => {

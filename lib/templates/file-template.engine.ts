@@ -39,7 +39,7 @@ const EXTENSIONS: Record<TemplateKind, string> = { html: '.html', text: '.txt' }
  * `{{#each}}` with `{{else}}`, `this`, `@index`, `@first`, `@last`, `@key`, `@root`,
  * `../`, `{{> partial}}` and `{{! comments }}`. No helpers: the mail class prepares the
  * values. Escaping protects element content and quoted attribute values, so a `{{ }}`
- * anywhere else in a tag is a compile error, as with the `html` tag.
+ * anywhere else in a tag, or right after a `<`, is a compile error, as with the `html` tag.
  */
 export class FileTemplateEngine extends MailTemplateEngine {
   private readonly dir: string;

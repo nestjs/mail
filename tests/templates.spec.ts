@@ -478,6 +478,18 @@ describe('FileTemplateEngine: values inside tags', () => {
     expect((await failure('<td {{#if right}}align="right"{{/if}} {{ extra }}>')).message).toMatch(/^t\.html:1:39: \{\{ extra \}\} is inside a tag/);
   });
 
+  it('refuses an escaped value right after a "<", where it would start a tag', async () => {
+    expect((await failure('<p>{{ name }} <{{ email }}></p>')).message).toBe(
+      't.html:1:16: {{ email }} follows a "<", where it would start a tag (write &lt; for a less-than sign)',
+    );
+    const out = await render('<p title="<{{ email }}>">{{ name }} &lt;{{ email }}&gt; <{{{ tag }}}></p>', {
+      name: 'Ann',
+      email: 'ann@example.com',
+      tag: 'b',
+    });
+    expect(out).toBe('<p title="<ann@example.com>">Ann &lt;ann@example.com&gt; <b></p>');
+  });
+
   it('allows values in quoted attributes, element content, comments, and raw values anywhere', async () => {
     const out = await render(
       `<a href="{{ url }}" title='{{ title }}' {{{ attrs }}} class="{{#if on}}on{{/if}}">{{ text }}</a><!-- {{ note }} --> 1 < 2 {{ n }}`,
