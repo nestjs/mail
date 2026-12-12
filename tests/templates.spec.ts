@@ -490,6 +490,15 @@ describe('FileTemplateEngine: values inside tags', () => {
     expect(out).toBe('<p title="<ann@example.com>">Ann &lt;ann@example.com&gt; <b></p>');
   });
 
+  it('reads the template from the start, as a browser does', async () => {
+    expect((await failure('<img alt="a<b" {{ attrs }}>')).message).toMatch(/^t\.html:1:16: \{\{ attrs \}\} is inside a tag/);
+    // A value's dashes may end the comment it is in
+    expect((await failure('<!-- {{ note }}> <a {{ attrs }}>')).message).toMatch(/^t\.html:1:21: \{\{ attrs \}\} is inside a tag/);
+    expect(await render('<!-- {{ note }} --><style>p { color: {{ color }} }</style><p>{{ text }}</p>', { note: 'n', color: 'red', text: 't' })).toBe(
+      '<!-- n --><style>p { color: red }</style><p>t</p>',
+    );
+  });
+
   it('allows values in quoted attributes, element content, comments, and raw values anywhere', async () => {
     const out = await render(
       `<a href="{{ url }}" title='{{ title }}' {{{ attrs }}} class="{{#if on}}on{{/if}}">{{ text }}</a><!-- {{ note }} --> 1 < 2 {{ n }}`,

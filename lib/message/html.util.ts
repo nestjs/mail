@@ -22,8 +22,8 @@ export function isSafeHtml(value: unknown): value is SafeHtml {
 /** Values the `html` template accepts. Anything else is converted with `String()` and escaped. */
 export type HtmlValue = SafeHtml | string | number | bigint | boolean | null | undefined | readonly HtmlValue[];
 
-/** What follows a `<` that opens a tag, an end tag, a comment or a declaration. */
-const TAG_START = /[A-Za-z/!?]/;
+/** Elements whose content is text up to their end tag: a `<` inside them starts nothing. */
+const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes']);
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -60,10 +60,11 @@ export function escapeHtml(text: string): string {
  */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): SafeHtml {
   let out = strings[0];
+  const scanner = new HtmlScanner().write(out);
   for (let i = 0; i < values.length; i++) {
     const unquoted = /=\s*$/.test(strings[i]);
     // Between attributes, a value that renders nothing adds none: `<a ${external && html`target="_blank"`}>`
-    if (htmlContext(out) === 'tag' && !isSafeHtml(values[i]) && (unquoted || !isNothing(values[i]))) {
+    if (scanner.context === 'tag' && !isSafeHtml(values[i]) && (unquoted || !isNothing(values[i]))) {
       throw new TypeError(
         unquoted
           ? `html: quote the attribute value that interpolation #${i + 1} goes into ` +
@@ -75,52 +76,267 @@ export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): Saf
       );
     }
 
-    out += render(values[i]) + strings[i + 1];
+    const next = render(values[i]) + strings[i + 1];
+    scanner.write(next);
+    out += next;
   }
 
   return safe(out);
 }
 
+type ScannerState =
+  | 'text'
+  | 'lt' // after a `<` in text
+  | 'end-open' // after `</`
+  | 'decl' // after `<!`
+  | 'decl-dash' // after `<!-`
+  | 'bogus' // a declaration, processing instruction or bad end tag, up to its `>`
+  | 'comment'
+  | 'tag-name'
+  | 'before-attr'
+  | 'attr-name'
+  | 'after-attr-name'
+  | 'before-value' // after `=`
+  | 'unquoted'
+  | 'double'
+  | 'single'
+  | 'after-value' // right after a quoted value
+  | 'self-closing' // after a `/` in a tag
+  | 'raw' // the content of a raw text element, such as `<style>`
+  | 'raw-lt' // after a `<` in it
+  | 'raw-end'; // after `</` in it, reading a tag name
+
 /**
- * Where the next value lands: element content (a comment counts), a tag between its
- * attributes, or a quoted attribute value. Escaped values never contain `<`, `>` or a
- * quote, so only the template's own text and trusted `SafeHtml` values decide. Template
- * files are checked the same way, on their text without the tags.
+ * Reads HTML from the start, as a browser's tokenizer does, to tell where a value written
+ * next lands: element content (a comment counts), inside a tag, or in a quoted attribute
+ * value. The `html` tag feeds it everything it renders, and template files their own text.
  */
-export function htmlContext(out: string): 'text' | 'tag' | 'quoted' {
-  // A value right after a `<` opens a tag when it starts with a letter, unless that `<`
-  // is in a quoted attribute value
-  if (out.endsWith('<')) {
-    return htmlContext(out.slice(0, -1)) === 'quoted' ? 'quoted' : 'tag';
+export class HtmlScanner {
+  private state: ScannerState = 'text';
+  /** The tag being read: its lowercased name, and whether it is an end tag. */
+  private tagName = '';
+  private endTag = false;
+  /** In a comment: its last three characters, and its length. */
+  private commentTail = '';
+  private commentLength = 0;
+  /** In a raw text element: its name, and the name of the end tag being read. */
+  private rawName = '';
+  private rawEnd = '';
+
+  write(chunk: string): this {
+    for (const c of chunk) {
+      this.step(c);
+    }
+    return this;
   }
 
-  // The last `<` that opens a tag (a bare `<` in text, as in `a < b`, doesn't)
-  let open = out.lastIndexOf('<');
-  while (open > 0 && !TAG_START.test(out[open + 1] ?? '')) {
-    open = out.lastIndexOf('<', open - 1);
-  }
-  if (open === -1 || !TAG_START.test(out[open + 1] ?? '')) {
-    return 'text';
-  }
-
-  const tail = out.slice(open);
-  if (tail.startsWith('<!--')) {
-    return 'text';
-  }
-
-  let quote: string | undefined;
-  for (const c of tail) {
-    if (quote) {
-      if (c === quote) {
-        quote = undefined;
-      }
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === '>') {
-      return 'text';
+  get context(): 'text' | 'tag' | 'quoted' {
+    switch (this.state) {
+      case 'text':
+      case 'comment':
+      case 'raw':
+        return 'text';
+      case 'double':
+      case 'single':
+        return 'quoted';
+      default:
+        // Inside a tag or a declaration, or right after a `<`, where the next value may open a tag
+        return 'tag';
     }
   }
-  return quote ? 'quoted' : 'tag';
+
+  private step(c: string): void {
+    switch (this.state) {
+      case 'text':
+        if (c === '<') {
+          this.state = 'lt';
+        }
+        return;
+      case 'lt':
+        if (isLetter(c)) {
+          this.openTag(c, false);
+        } else if (c === '/') {
+          this.state = 'end-open';
+        } else if (c === '!') {
+          this.state = 'decl';
+        } else if (c === '?') {
+          this.state = 'bogus';
+        } else {
+          // A bare `<`, as in `a < b`, is text
+          this.state = 'text';
+          this.step(c);
+        }
+        return;
+      case 'end-open':
+        if (isLetter(c)) {
+          this.openTag(c, true);
+        } else {
+          this.state = c === '>' ? 'text' : 'bogus';
+        }
+        return;
+      case 'decl':
+      case 'decl-dash':
+        if (c === '-' && this.state === 'decl') {
+          this.state = 'decl-dash';
+        } else if (c === '-') {
+          this.state = 'comment';
+          this.commentTail = '';
+          this.commentLength = 0;
+        } else {
+          this.state = 'bogus';
+          this.step(c);
+        }
+        return;
+      case 'bogus':
+        if (c === '>') {
+          this.state = 'text';
+        }
+        return;
+      case 'comment':
+        // Ends at `-->` or `--!>`, or at once as `<!-->` or `<!--->`
+        if (
+          c === '>' &&
+          (/--!?$/.test(this.commentTail) ||
+            this.commentLength === 0 ||
+            (this.commentLength === 1 && this.commentTail === '-'))
+        ) {
+          this.state = 'text';
+        } else {
+          this.commentTail = (this.commentTail + c).slice(-3);
+          this.commentLength++;
+        }
+        return;
+      case 'tag-name':
+        if (isSpace(c)) {
+          this.state = 'before-attr';
+        } else if (c === '/') {
+          this.state = 'self-closing';
+        } else if (c === '>') {
+          this.closeTag();
+        } else {
+          this.tagName += c.toLowerCase();
+        }
+        return;
+      case 'before-attr':
+      case 'after-attr-name':
+        if (isSpace(c)) {
+          return;
+        }
+        if (c === '/') {
+          this.state = 'self-closing';
+        } else if (c === '>') {
+          this.closeTag();
+        } else if (c === '=' && this.state === 'after-attr-name') {
+          this.state = 'before-value';
+        } else {
+          // Quotes and a leading `=` are part of the name
+          this.state = 'attr-name';
+        }
+        return;
+      case 'attr-name':
+        if (isSpace(c)) {
+          this.state = 'after-attr-name';
+        } else if (c === '/') {
+          this.state = 'self-closing';
+        } else if (c === '>') {
+          this.closeTag();
+        } else if (c === '=') {
+          this.state = 'before-value';
+        }
+        return;
+      case 'before-value':
+        if (isSpace(c)) {
+          return;
+        }
+        if (c === '"') {
+          this.state = 'double';
+        } else if (c === "'") {
+          this.state = 'single';
+        } else if (c === '>') {
+          this.closeTag();
+        } else {
+          this.state = 'unquoted';
+        }
+        return;
+      case 'unquoted':
+        if (isSpace(c)) {
+          this.state = 'before-attr';
+        } else if (c === '>') {
+          this.closeTag();
+        }
+        return;
+      case 'double':
+      case 'single':
+        if (c === (this.state === 'double' ? '"' : "'")) {
+          this.state = 'after-value';
+        }
+        return;
+      case 'after-value':
+      case 'self-closing':
+        if (isSpace(c) && this.state === 'after-value') {
+          this.state = 'before-attr';
+        } else if (c === '/') {
+          this.state = 'self-closing';
+        } else if (c === '>') {
+          this.closeTag();
+        } else {
+          this.state = 'before-attr';
+          this.step(c);
+        }
+        return;
+      case 'raw':
+        if (c === '<') {
+          this.state = 'raw-lt';
+        }
+        return;
+      case 'raw-lt':
+        if (c === '/') {
+          this.state = 'raw-end';
+          this.rawEnd = '';
+        } else {
+          this.state = 'raw';
+          this.step(c);
+        }
+        return;
+      case 'raw-end':
+        if (isLetter(c)) {
+          this.rawEnd += c.toLowerCase();
+        } else if (this.rawEnd === this.rawName && (isSpace(c) || c === '/' || c === '>')) {
+          // Its end tag
+          this.tagName = this.rawName;
+          this.endTag = true;
+          this.state = 'tag-name';
+          this.step(c);
+        } else {
+          this.state = 'raw';
+          this.step(c);
+        }
+        return;
+    }
+  }
+
+  private openTag(first: string, endTag: boolean): void {
+    this.state = 'tag-name';
+    this.tagName = first.toLowerCase();
+    this.endTag = endTag;
+  }
+
+  private closeTag(): void {
+    if (!this.endTag && RAW_TEXT.has(this.tagName)) {
+      this.state = 'raw';
+      this.rawName = this.tagName;
+    } else {
+      this.state = 'text';
+    }
+  }
+}
+
+function isLetter(c: string): boolean {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+function isSpace(c: string): boolean {
+  return c === ' ' || c === '\n' || c === '\t' || c === '\f' || c === '\r';
 }
 
 /**

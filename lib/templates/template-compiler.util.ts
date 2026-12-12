@@ -1,5 +1,5 @@
 import { MailTemplateError } from '../errors/mail-template.error.js';
-import { escapeHtml, htmlContext, isSafeHtml } from '../message/html.util.js';
+import { escapeHtml, HtmlScanner, isSafeHtml } from '../message/html.util.js';
 
 /** `html` templates escape the values they insert and check where they go; `text` templates insert them as they are. */
 export type TemplateKind = 'html' | 'text';
@@ -100,15 +100,17 @@ export function compileTemplate(
     return `${line}:${column}`;
   };
 
-  // The template's own text so far, in source order: where an escaped value lands depends
-  // only on it, since escaped values contain no `<`, `>` or quotes
+  // The template's own text so far, in source order, and read as HTML: where an escaped value
+  // lands depends only on it, since escaped values contain no `<`, `>` or quotes
   let literal = '';
+  const scanner = new HtmlScanner();
 
   for (const token of tokenize(text, fail)) {
     if (token.type === 'text') {
       if (token.value) {
         target().push({ type: 'text', value: token.value });
         literal += token.value;
+        scanner.write(token.value);
       }
       continue;
     }
@@ -121,7 +123,7 @@ export function compileTemplate(
       case 'value':
       case 'raw': {
         const path = parsePath(body, start, fail);
-        if (kind === 'value' && file.kind === 'html' && htmlContext(literal) === 'tag') {
+        if (kind === 'value' && file.kind === 'html' && scanner.context === 'tag') {
           fail(
             start,
             /=\s*$/.test(literal)
@@ -130,6 +132,11 @@ export function compileTemplate(
                 ? `{{ ${body} }} follows a "<", where it would start a tag (write &lt; for a less-than sign)`
                 : `{{ ${body} }} is inside a tag but not in a quoted attribute value, where escaping can't protect it`,
           );
+        }
+        if (kind === 'value') {
+          // Its dashes may end a comment it is in, as `{{ x }}>` does with `--`: read it as `--`,
+          // which ends the comment wherever some value would
+          scanner.write('--');
         }
         target().push({ type: 'value', path, raw: kind === 'raw', at: at(start) });
         break;

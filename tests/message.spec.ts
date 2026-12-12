@@ -534,6 +534,24 @@ describe('html template', () => {
     );
     expect(html`<${unsafeHtml('b')}>x</b><p>a <${null} b</p>`.value).toBe('<b>x</b><p>a < b</p>');
   });
+
+  it('reads the markup from the start, as a browser does, to tell where a value lands', () => {
+    const attrs = 'onclick=alert(1)';
+    // A `<` in a quoted value, a quote outside one, or a comment or script that has ended
+    // doesn't hide the tag a value is in
+    expect(() => html`<img alt="a<b" ${attrs}>`).toThrow(/interpolation #1 is inside a tag/);
+    expect(() => html`<a title=x"y ${attrs}>x</a>`).toThrow(/inside a tag/);
+    expect(() => html`<a "${attrs}">x</a>`).toThrow(/inside a tag/);
+    expect(() => html`<!-- note --><a ${attrs}>x</a>`).toThrow(/inside a tag/);
+    expect(() => html`<!-- ${'--'}><a ${attrs}>x</a>`).toThrow(/interpolation #2 is inside a tag/);
+    expect(() => html`<script>var s = '<a title="';</script><a ${attrs}>x</a>`).toThrow(/inside a tag/);
+
+    // Comments, raw text elements and declarations hold text
+    expect(html`<!-- <${'b'} --><style>p { color: ${'red'} }</style><title>${'<Order>'}</title>`.value).toBe(
+      '<!-- <b --><style>p { color: red }</style><title>&lt;Order&gt;</title>',
+    );
+    expect(html`<!DOCTYPE html><textarea><a ${'x'}</textarea><br/>${'y'}`.value).toBe('<!DOCTYPE html><textarea><a x</textarea><br/>y');
+  });
 });
 
 describe('text and links', () => {
