@@ -37,6 +37,8 @@ export function decodeEntities(text: string): string {
 }
 
 const BLOCK_END = /<\/(p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\s*>/gi;
+/** Tags that start a new line or cell in the text: in a link's label, they become a space. */
+const LABEL_BREAK = /<\/?(br|hr|li|tr|t[dh]|p|div|h[1-6]|table|ul|ol|blockquote)\b[^>]*>/gi;
 const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
 
 /**
@@ -53,7 +55,7 @@ export function htmlToText(source: string): string {
 
   text = text.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_match, attributes: string, label: string) => {
     const href = attributeValue(attributes, 'href');
-    const inner = stripTags(label).trim();
+    const inner = stripTags(label.replace(LABEL_BREAK, ' ')).trim();
     if (!href || href.startsWith('#') || /^javascript:/i.test(href)) {
       return inner;
     }

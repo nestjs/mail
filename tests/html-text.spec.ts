@@ -75,6 +75,15 @@ describe('htmlToText()', () => {
     expect(htmlToText('<a href="mailto:o&#39;neil@example.com">o&#39;neil@example.com</a>')).toBe("o'neil@example.com");
   });
 
+  it('keeps the words of a label apart where a br or a block splits them', () => {
+    expect(htmlToText('<a href="https://a.example/confirm">Confirm<br>your email</a>')).toBe(
+      'Confirm your email (https://a.example/confirm)',
+    );
+    expect(htmlToText('<a href="https://a.example/o/42"><div>Order #42</div><div><b>Ship</b>ped</div></a>')).toBe(
+      'Order #42 Shipped (https://a.example/o/42)',
+    );
+  });
+
   it('reads single-quoted and unquoted href attributes, entities decoded', () => {
     expect(htmlToText("<a href='https://a.example/?a=1&amp;b=2'>A</a> <a href=https://b.example>B</a>")).toBe(
       'A (https://a.example/?a=1&b=2) B (https://b.example)',
