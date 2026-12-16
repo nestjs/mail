@@ -38,7 +38,7 @@ export function decodeEntities(text: string): string {
 
 const BLOCK_END = /<\/(p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\s*>/gi;
 /** Tags that start a new line or cell in the text: in a link's label, they become a space. */
-const LABEL_BREAK = /<\/?(br|hr|li|tr|t[dh]|p|div|h[1-6]|table|ul|ol|blockquote)\b[^>]*>/gi;
+const LABEL_BREAK = /<\/?(br|hr|li|tr|t[dh]|p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\b[^>]*>/gi;
 const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
 
 /**
@@ -60,8 +60,9 @@ export function htmlToText(source: string): string {
       return inner;
     }
     const target = href.replace(/^mailto:/i, '');
-    // `href` has its entities decoded, so compare it with the label decoded too
-    const shown = decodeEntities(inner);
+    // `href` has its entities decoded, so compare it with the label decoded too, and
+    // without the spaces a break added (a long URL wrapped with a `<br>`)
+    const shown = decodeEntities(stripTags(label).trim());
     return !inner || shown === target || shown === href ? target : `${inner} (${target})`;
   });
 

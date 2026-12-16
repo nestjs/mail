@@ -82,6 +82,13 @@ describe('htmlToText()', () => {
     expect(htmlToText('<a href="https://a.example/o/42"><div>Order #42</div><div><b>Ship</b>ped</div></a>')).toBe(
       'Order #42 Shipped (https://a.example/o/42)',
     );
+    expect(htmlToText('<a href="https://a.example/o/42"><header>Order #42</header><footer>Shipped</footer></a>')).toBe(
+      'Order #42 Shipped (https://a.example/o/42)',
+    );
+  });
+
+  it('shows a URL label wrapped with a br as the URL alone', () => {
+    expect(htmlToText('<a href="https://a.example/a/b">https://a.example/a/<br>b</a>')).toBe('https://a.example/a/b');
   });
 
   it('reads single-quoted and unquoted href attributes, entities decoded', () => {
