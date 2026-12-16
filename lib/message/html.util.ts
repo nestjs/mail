@@ -145,6 +145,28 @@ export class HtmlScanner {
     }
   }
 
+  /**
+   * Like `context`, but tells element content from comments and raw text elements (`<style>`,
+   * `<script>`...), which text written next could end, names the quote of a quoted value, and
+   * tells a place between two attributes from the rest of a tag.
+   */
+  get region(): 'content' | 'comment' | 'raw' | 'attributes' | 'tag' | 'double' | 'single' {
+    switch (this.state) {
+      case 'text':
+        return 'content';
+      case 'comment':
+      case 'raw':
+      case 'double':
+      case 'single':
+        return this.state;
+      case 'before-attr':
+      case 'after-value':
+        return 'attributes';
+      default:
+        return 'tag';
+    }
+  }
+
   private step(c: string): void {
     switch (this.state) {
       case 'text':

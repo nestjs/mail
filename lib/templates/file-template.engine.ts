@@ -2,11 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { MailTemplateError } from '../errors/mail-template.error.js';
 import type { FileTemplateEngineOptions, MailTemplateRenderOptions } from '../interfaces/mail-template.interface.js';
-import { unsafeHtml } from '../message/html.util.js';
+import { HtmlScanner, unsafeHtml } from '../message/html.util.js';
 import { MailTemplateEngine } from './mail-template.engine.js';
 import {
   compileTemplate,
   type CompiledTemplate,
+  type PartialInclude,
   renderTemplate,
   TEMPLATE_NAME,
   type TemplateKind,
@@ -40,6 +41,10 @@ const EXTENSIONS: Record<TemplateKind, string> = { html: '.html', text: '.txt' }
  * `../`, `{{> partial}}` and `{{! comments }}`. No helpers: the mail class prepares the
  * values. Escaping protects element content and quoted attribute values, so a `{{ }}`
  * anywhere else in a tag, or right after a `<`, is a compile error, as with the `html` tag.
+ * For the same reason, an HTML partial goes in element content, a comment, a raw text element
+ * or a quoted attribute value, ends with its tags and comments closed, and doesn't end the
+ * comment, element or value it is included in; between attributes, only a partial of plain
+ * attributes can go.
  */
 export class FileTemplateEngine extends MailTemplateEngine {
   private readonly dir: string;
@@ -100,6 +105,14 @@ export class FileTemplateEngine extends MailTemplateEngine {
       return body;
     }
 
+    if (template.endsOutsideContent) {
+      // The layout reads on after `{{{ body }}}` as if the body ended in element content
+      throw new MailTemplateError(
+        `it ends inside a tag, a comment or a raw text element such as <style>, where the layout around it can't be checked`,
+        { file: template.file, shownAs: template.shownAs },
+      );
+    }
+
     const layout = await this.find(this.layout, template.kind, locale);
     if (!layout) {
       if (template.kind === 'text') {
@@ -116,12 +129,30 @@ export class FileTemplateEngine extends MailTemplateEngine {
     return renderTemplate(layout, wrapped, await this.partials(layout, locale));
   }
 
-  /** Every partial `template` includes, directly or through other partials, by name. */
-  private async partials(
+  /**
+   * Every partial `template` includes, directly or through other partials, by name. Once all
+   * are loaded, checks that each HTML partial fits where it is included.
+   */
+  private async partials(template: CompiledTemplate, locale: string | undefined): Promise<Map<string, CompiledTemplate>> {
+    const found = new Map<string, CompiledTemplate>();
+    await this.loadPartials(template, locale, found);
+
+    for (const includer of [template, ...found.values()]) {
+      for (const { name, at, region } of includer.kind === 'html' ? includer.partials : []) {
+        const problem = misplacedPartial(found.get(name)!, region, found);
+        if (problem) {
+          throw new MailTemplateError(`{{> ${name}}}: ${problem}`, { file: includer.file, shownAs: includer.shownAs, ...at });
+        }
+      }
+    }
+    return found;
+  }
+
+  private async loadPartials(
     template: CompiledTemplate,
     locale: string | undefined,
-    found = new Map<string, CompiledTemplate>(),
-  ): Promise<Map<string, CompiledTemplate>> {
+    found: Map<string, CompiledTemplate>,
+  ): Promise<void> {
     for (const { name, at } of template.partials) {
       if (found.has(name)) {
         continue;
@@ -135,10 +166,8 @@ export class FileTemplateEngine extends MailTemplateEngine {
         );
       }
       found.set(name, partial);
-      await this.partials(partial, locale, found);
+      await this.loadPartials(partial, locale, found);
     }
-
-    return found;
   }
 
   private async find(name: string, kind: TemplateKind, locale: string | undefined): Promise<CompiledTemplate | undefined> {
@@ -195,4 +224,69 @@ export class FileTemplateEngine extends MailTemplateEngine {
 
     return compileTemplate(source, { path, shownAs: file, kind });
   }
+}
+
+/**
+ * Why an HTML partial can't go where it is included, if it can't. The template that includes it
+ * reads on as if the partial left it where it was, so the partial must end in element content
+ * (it is read from there on its own), and neither it nor the partials it includes may end the
+ * comment, raw text element or quoted attribute value it is in: a value after it could then land
+ * in an unquoted attribute, unchecked.
+ */
+function misplacedPartial(
+  partial: CompiledTemplate,
+  region: PartialInclude['region'],
+  found: ReadonlyMap<string, CompiledTemplate>,
+): string | undefined {
+  if (region === 'attributes') {
+    // Values there can't be checked, and the template reads on as if it were still between attributes
+    if (!partial.static) {
+      return `${partial.shownAs} is between attributes, where only plain attributes can go: no values, blocks or partials`;
+    }
+    // Read from inside a tag, it must stay in that tag and end where it began: before an attribute
+    const scanner = new HtmlScanner().write('<a ');
+    let left = false;
+    for (const c of partial.literal) {
+      left ||= scanner.write(c).region === 'content';
+    }
+    return !left && scanner.region === 'attributes'
+      ? undefined
+      : `${partial.shownAs} doesn't stay between attributes: keep it in the tag, ` +
+          'and end it with a quoted value or a space after the last attribute';
+  }
+  if (partial.endsOutsideContent) {
+    return `${partial.shownAs} ends inside a tag, a comment or a raw text element such as <style>, where what follows it can't be checked`;
+  }
+
+  const rules: Record<Exclude<PartialInclude['region'], 'content' | 'attributes'>, [(file: CompiledTemplate) => boolean, string]> = {
+    comment: [(file) => !file.commentSafe, 'can end the comment'],
+    raw: [(file) => file.literal.includes('</'), 'holds a "</", which can end the raw text element (such as <style>)'],
+    double: [(file) => file.literal.includes('"'), 'holds a ", which ends the attribute value'],
+    single: [(file) => file.literal.includes("'"), "holds a ', which ends the attribute value"],
+  };
+  if (region === 'content') {
+    return undefined;
+  }
+  const [ends, what] = rules[region];
+
+  // It and the partials it includes all land where it is included
+  const seen = new Set<CompiledTemplate>();
+  const culprit = (file: CompiledTemplate): CompiledTemplate | undefined => {
+    if (seen.has(file)) {
+      return undefined;
+    }
+    seen.add(file);
+    if (ends(file)) {
+      return file;
+    }
+    for (const { name } of file.partials) {
+      const nested = culprit(found.get(name)!);
+      if (nested) {
+        return nested;
+      }
+    }
+    return undefined;
+  };
+  const file = culprit(partial);
+  return file && `${file.shownAs} ${what} it is included in`;
 }

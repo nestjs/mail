@@ -509,6 +509,121 @@ describe('FileTemplateEngine: values inside tags', () => {
     );
   });
 
+  it('refuses a partial inside a tag, where the values it inserts would not be checked', async () => {
+    const { engine } = setup({
+      't.html': '<a href="https://shop.example" {{> attrs}}>Shop</a>',
+      'u.html': '<a href={{> url}}>Shop</a>',
+      'partials/attrs.html': 'title={{ name }}',
+      'partials/url.html': '{{ url }}',
+    });
+    const context = { name: 'x onmouseover=alert(1)', url: 'x onmouseover=alert(1)' };
+    expect((await rejection(engine.render('t', context, { locale: undefined }))).message).toBe(
+      't.html:1:32: {{> attrs}}: partials/attrs.html is between attributes, where only plain attributes can go: ' +
+        'no values, blocks or partials',
+    );
+    expect((await rejection(engine.render('u', context, { locale: undefined }))).message).toBe(
+      "u.html:1:9: {{> url}} is inside a tag, where the values it inserts can't be checked: " +
+        'include it in element content, in a quoted attribute value, or between attributes',
+    );
+  });
+
+  it('takes a partial of plain attributes between attributes, if it ends between them', async () => {
+    const { engine } = setup({
+      'a.html': '<table {{> table-reset}}><tr><td><a href="{{ url }}" {{> button}}>Shop</a></td></tr></table>',
+      'b.html': '<td {{> unquoted}}title="{{ name }}">',
+      'c.html': '<a {{> table-reset}}="{{ name }}">Shop</a>',
+      'd.html': '<a {{> textarea}}>y<i title="</textarea><b title={{ name }}>">Shop</i>',
+      'partials/table-reset.html': 'role="presentation" cellpadding="0" cellspacing="0"',
+      'partials/button.html': "style=\"font-family:'Arial'\"",
+      'partials/unquoted.html': 'border=0',
+      'partials/textarea.html': 'x="1"><textarea ',
+    });
+    expect((await engine.render('a', { url: 'https://shop.example' }, { locale: undefined })).html).toBe(
+      '<table role="presentation" cellpadding="0" cellspacing="0"><tr><td>' +
+        "<a href=\"https://shop.example\" style=\"font-family:'Arial'\">Shop</a></td></tr></table>",
+    );
+    const context = { name: 'x onmouseover=alert(1)' };
+    expect((await rejection(engine.render('b', context, { locale: undefined }))).message).toBe(
+      "b.html:1:5: {{> unquoted}}: partials/unquoted.html doesn't stay between attributes: keep it in the tag, " +
+        'and end it with a quoted value or a space after the last attribute',
+    );
+    // After it, the template is still between attributes, where "=" starts a name
+    expect((await rejection(engine.render('c', context, { locale: undefined }))).message).toMatch(/^c\.html:1:\d+: \{\{ name \}\} is inside a tag/);
+    expect((await rejection(engine.render('d', context, { locale: undefined }))).message).toMatch(
+      /^d\.html:1:4: \{\{> textarea\}\}: partials\/textarea\.html doesn't stay between attributes/,
+    );
+  });
+
+  it("refuses a partial that ends inside a tag, or ends the comment, raw text element or attribute value it's in", async () => {
+    const { engine } = setup({
+      'open.html': '{{> open}}title={{ name }}>Shop</a>',
+      'comment.html': '<!-- {{> close-comment}} <a href={{ url }}>Shop</a> -->',
+      'value-dashes.html': '<!-- {{> dashes}} -->',
+      'nested.html': '<!--{{> dash}} <a href={{ url }}>Shop</a> -->',
+      'style.html': '<style>{{> close-style}} <a href={{ url }}>Shop</a></style>',
+      'quote.html': '<a title="{{> quote}}">Shop</a>',
+      'followed.html': '<!-- {{> plain}}> <i title=" --> <a href={{ url }}>Shop</a> ">',
+      'followed-block.html': '<!-- {{> plain}}{{#if no}}{{/if}}> <i title=" --> <a href={{ url }}>Shop</a> ">',
+      'partials/open.html': '<a href="https://shop.example" ',
+      'partials/close-comment.html': 'step {{ note }}>',
+      'partials/dashes.html': '<a title="{{ note }}><a href={{ url }}>">Shop</a>',
+      'partials/dash.html': '-{{> gt}}',
+      'partials/gt.html': '->',
+      'partials/close-style.html': '</style>',
+      'partials/quote.html': 'x" onmouseover="{{ name }}',
+      'partials/plain.html': 'hello',
+    });
+    const context = { name: 'alert(1)', url: 'x onmouseover=alert(1)', note: '--' };
+    const message = async (name: string) => (await rejection(engine.render(name, context, { locale: undefined }))).message;
+
+    expect(await message('open')).toBe(
+      'open.html:1:1: {{> open}}: partials/open.html ends inside a tag, a comment or a raw text element such as <style>, ' +
+        "where what follows it can't be checked",
+    );
+    expect(await message('comment')).toBe(
+      'comment.html:1:6: {{> close-comment}}: partials/close-comment.html can end the comment it is included in',
+    );
+    expect(await message('value-dashes')).toMatch(/^value-dashes\.html:1:6: \{\{> dashes\}\}: partials\/dashes\.html can end the comment/);
+    // The file at fault is named, here a partial of the partial
+    expect(await message('nested')).toMatch(/^nested\.html:1:5: \{\{> dash\}\}: partials\/gt\.html can end the comment/);
+    expect(await message('style')).toMatch(/^style\.html:1:8: \{\{> close-style\}\}: partials\/close-style\.html holds a "<\/"/);
+    // The template reads on as if the partial ended with dashes, so it can't end the comment right after it
+    expect(await message('followed')).toBe(
+      'followed.html:1:6: {{> plain}} is followed by ">", which ends the comment it is in if the partial ends with dashes: ' +
+        'put a space between them',
+    );
+    expect(await message('followed-block')).toMatch(/^followed-block\.html:1:6: \{\{> plain\}\} is followed by ">"/);
+    expect(await message('quote')).toBe('quote.html:1:11: {{> quote}}: partials/quote.html holds a ", which ends the attribute value it is included in');
+  });
+
+  it('refuses a template that ends inside a tag when a layout goes around it', async () => {
+    const { engine } = setup(
+      { 't.html': '<a href="https://shop.example" ', 'layout.html': '{{{ body }}}title={{ name }}>Shop</a>' },
+      { layout: 'layout' },
+    );
+    expect((await rejection(engine.render('t', { name: 'x onmouseover=alert(1)' }, { locale: undefined }))).message).toBe(
+      "t.html: it ends inside a tag, a comment or a raw text element such as <style>, where the layout around it can't be checked",
+    );
+  });
+
+  it('takes partials in element content, comments, raw text elements, quoted values and .txt templates', async () => {
+    const { engine } = setup({
+      'a.html':
+        '<style>{{> css}}</style><p style="{{> cell}}">{{> sign}}</p><!-- {{> sign}} --><!--[if mso]>{{> sign}}<![endif]-->',
+      'a.txt': 'x={{> sign}}',
+      'partials/css.html': 'p { color: {{ color }} }',
+      'partials/cell.html': "padding:8px;font-family:'Arial'",
+      'partials/sign.html': '<b>{{ name }}</b>',
+      'partials/sign.txt': '{{ name }}',
+    });
+    expect(await engine.render('a', { name: 'Ann', color: 'red' }, { locale: undefined })).toEqual({
+      html:
+        "<style>p { color: red }</style><p style=\"padding:8px;font-family:'Arial'\"><b>Ann</b></p>" +
+        '<!-- <b>Ann</b> --><!--[if mso]><b>Ann</b><![endif]-->',
+      text: 'x=Ann',
+    });
+  });
+
   it("doesn't check .txt templates, which aren't HTML", async () => {
     const { engine } = setup({ 'a.html': 'a', 'a.txt': '<a href={{ url }}>' });
     expect((await engine.render('a', { url: 'x y' }, { locale: undefined })).text).toBe('<a href=x y>');
