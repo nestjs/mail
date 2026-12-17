@@ -145,6 +145,34 @@ export class HtmlScanner {
     }
   }
 
+  /** A scanner at the same place, to read on from there on its own. */
+  copy(): HtmlScanner {
+    return Object.assign(new HtmlScanner(), this);
+  }
+
+  /** In element content: not in a tag, a comment or a raw text element such as `<style>`. */
+  get inContent(): boolean {
+    return this.state === 'text';
+  }
+
+  /** Where it is, as a string: two scanners with the same one read what follows the same way. */
+  get position(): string {
+    switch (this.state) {
+      case 'text':
+        return this.state;
+      case 'comment':
+        // Only its trailing dashes and "!" can end it
+        return `${this.state} ${Math.min(this.commentLength, 2)} ${/[-!]*$/.exec(this.commentTail)![0]}`;
+      case 'raw':
+      case 'raw-lt':
+        return `${this.state} ${this.rawName}`;
+      case 'raw-end':
+        return `${this.state} ${this.rawName} ${this.rawEnd}`;
+      default:
+        return `${this.state} ${this.endTag ? '/' : ''}${this.tagName}`;
+    }
+  }
+
   private step(c: string): void {
     switch (this.state) {
       case 'text':

@@ -207,6 +207,86 @@ export function compileTemplate(
   return { file: file.path, shownAs: file.shownAs, kind: file.kind, nodes, partials };
 }
 
+/**
+ * Reads an HTML template as `compileTemplate()` does, with each partial's text where it is
+ * included: a partial is compiled on its own, from element content, but its values land
+ * wherever the template puts it. Throws if one lands in a tag outside a quoted value, and
+ * tells whether the template ends in element content.
+ */
+export function checkPlacement(template: CompiledTemplate, partials: ReadonlyMap<string, CompiledTemplate>): boolean {
+  let scanner = new HtmlScanner();
+  // The partials being read, with where they start; one that includes itself is read once, so it
+  // must be included there again and end there
+  const reading = new Map<CompiledTemplate, { start: string; again: boolean }>();
+  let includedAgain = 0;
+  // Where a partial read from a place ends, for one that didn't include itself or a partial around it:
+  // read from there again, it would read the same way, so it is read once
+  const readOnce = new Map<string, HtmlScanner>();
+  const fail = (file: CompiledTemplate, at: TemplatePosition, problem: string): never => {
+    throw new MailTemplateError(problem, { file: file.file, shownAs: file.shownAs, ...at });
+  };
+  // `where` says why a value is checked again: the file it is in was read on its own when compiled
+  const read = (file: CompiledTemplate, nodes: readonly TemplateNode[], where: string) => {
+    for (const node of nodes) {
+      if (node.type === 'text') {
+        scanner.write(node.value);
+      } else if (node.type === 'value' && !node.raw) {
+        if (scanner.context === 'tag') {
+          fail(
+            file,
+            node.at,
+            `{{ ${node.path.source} }} is inside a tag but not in a quoted attribute value, ` +
+              `where escaping can't protect it (${where})`,
+          );
+        }
+        scanner.write('--');
+      } else if (node.type === 'if' || node.type === 'each') {
+        read(file, node.body, where);
+        read(file, node.otherwise, where);
+      } else if (node.type === 'partial') {
+        const partial = partials.get(node.name);
+        if (!partial) {
+          continue;
+        }
+        // A standalone partial is rendered indented like its tag
+        scanner.write(node.indent);
+        const current = reading.get(partial);
+        if (current) {
+          includedAgain++;
+          current.again = true;
+          if (scanner.position !== current.start) {
+            fail(file, node.at, `{{> ${node.name}}} includes itself in another part of the HTML than it starts in`);
+          }
+          continue;
+        }
+        const key = `${partial.file}\n${scanner.position}`;
+        const end = readOnce.get(key);
+        if (end) {
+          scanner = end.copy();
+          continue;
+        }
+        const entry = { start: scanner.position, again: false };
+        const before = includedAgain;
+        reading.set(partial, entry);
+        read(partial, partial.nodes, `as ${file.shownAs}:${node.at.line}:${node.at.column} includes it`);
+        reading.delete(partial);
+        if (includedAgain === before) {
+          readOnce.set(key, scanner.copy());
+        }
+        if (entry.again && scanner.position !== entry.start) {
+          fail(
+            file,
+            node.at,
+            `{{> ${node.name}}} includes itself, but ends in another part of the HTML than it starts in`,
+          );
+        }
+      }
+    }
+  };
+  read(template, template.nodes, 'with the partials before it in place');
+  return scanner.inContent;
+}
+
 /** Renders a compiled template with `context`. `partials` holds every partial it (and they) include. */
 export function renderTemplate(
   template: CompiledTemplate,

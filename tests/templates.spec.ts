@@ -509,6 +509,138 @@ describe('FileTemplateEngine: values inside tags', () => {
     );
   });
 
+  it('checks the values of a partial where it is included', async () => {
+    const { engine } = setup({
+      't.html': '<a href="https://shop.example" {{> attrs}}>Shop</a>',
+      'u.html': '<a href={{> url}}>Shop</a>',
+      'v.html': '<p>{{> wrap}}</p>',
+      'partials/attrs.html': 'title={{ name }}',
+      'partials/url.html': '{{ url }}',
+      'partials/wrap.html': '<a href={{> url}}>Shop</a>',
+    });
+    const context = { name: 'x onmouseover=alert(1)', url: 'x onmouseover=alert(1)' };
+    const message = async (name: string) => (await rejection(engine.render(name, context, { locale: undefined }))).message;
+
+    expect(await message('t')).toBe(
+      "partials/attrs.html:1:7: {{ name }} is inside a tag but not in a quoted attribute value, where escaping can't protect it " +
+        '(as t.html:1:32 includes it)',
+    );
+    expect(await message('u')).toBe(
+      "partials/url.html:1:1: {{ url }} is inside a tag but not in a quoted attribute value, where escaping can't protect it " +
+        '(as u.html:1:9 includes it)',
+    );
+    // The file that puts it there is named, here a partial
+    expect(await message('v')).toMatch(/^partials\/url\.html:1:1: .* \(as partials\/wrap\.html:1:9 includes it\)$/);
+  });
+
+  it('checks the values after a partial where the partial leaves the HTML', async () => {
+    const { engine } = setup({
+      'open.html': '{{> open}}title={{ name }}>Shop</a>',
+      'unquoted.html': '<td {{> unquoted}}title="{{ name }}">',
+      'textarea.html': '<a {{> textarea}}>y<i title="</textarea><b title={{ name }}>">Shop</i>',
+      'comment.html': '<!-- {{> close-comment}} <a href={{ url }}>Shop</a> -->',
+      'value-dashes.html': '<!-- {{> dashes}} -->',
+      'nested.html': '<!--{{> dash}} <a href={{ url }}>Shop</a> -->',
+      'style.html': '<style>{{> close-style}} <a href={{ url }}>Shop</a></style>',
+      'indent.html': '<{{> indented}}<img {{> url}}>-->',
+      'partials/open.html': '<a href="https://shop.example" ',
+      'partials/unquoted.html': 'border=0',
+      'partials/textarea.html': 'x="1"><textarea ',
+      'partials/close-comment.html': 'step {{ note }}>',
+      'partials/dashes.html': '<a title="{{ note }}><a href={{ url }}>">Shop</a>',
+      'partials/dash.html': '-{{> gt}}',
+      'partials/gt.html': '->',
+      'partials/close-style.html': '</style>',
+      'partials/indented.html': '  {{> bang}}\n',
+      'partials/bang.html': '!--',
+      'partials/url.html': '{{ url }}',
+    });
+    const context = { name: 'x onmouseover=alert(1)', url: 'x onmouseover=alert(1)', note: '--' };
+    const message = async (name: string) => (await rejection(engine.render(name, context, { locale: undefined }))).message;
+    const after = "is inside a tag but not in a quoted attribute value, where escaping can't protect it (with the partials before it in place)";
+
+    expect(await message('open')).toBe(`open.html:1:17: {{ name }} ${after}`);
+    expect(await message('unquoted')).toBe(`unquoted.html:1:26: {{ name }} ${after}`);
+    expect(await message('textarea')).toBe(`textarea.html:1:50: {{ name }} ${after}`);
+    // A value read as dashes, as a value of the partial could be, ends the comment
+    expect(await message('comment')).toBe(`comment.html:1:34: {{ url }} ${after}`);
+    expect(await message('value-dashes')).toMatch(/^partials\/dashes\.html:1:30: \{\{ url \}\} .* \(as value-dashes\.html:1:6 includes it\)$/);
+    expect(await message('nested')).toBe(`nested.html:1:24: {{ url }} ${after}`);
+    expect(await message('style')).toBe(`style.html:1:34: {{ url }} ${after}`);
+    // A standalone partial is indented like its tag, here right after "<", where the space keeps "!--" from opening a comment
+    expect(await message('indent')).toMatch(/^partials\/url\.html:1:1: \{\{ url \}\} .* \(as indent\.html:1:21 includes it\)$/);
+  });
+
+  it('refuses a partial that includes itself in another part of the HTML', async () => {
+    const { engine } = setup({
+      'tree.html': '<ul>{{> tree}}</ul>',
+      'loop.html': '<p>{{> loop}}</p>',
+      'partials/tree.html': '<li>{{ name }}{{#each children}}<ul>{{> tree}}</ul>{{/each}}</li>',
+      'partials/loop.html': '<b title="{{#if again}}{{> loop}}{{/if}}">',
+      'title.html': '<title>{{> tree}}</title>',
+    });
+    const tree = { name: 'a', children: [{ name: 'b', children: [] }] };
+    expect((await engine.render('tree', tree, { locale: undefined })).html).toBe('<ul><li>a<ul><li>b</li></ul></li></ul>');
+    expect((await engine.render('title', tree, { locale: undefined })).html).toBe('<title><li>a<ul><li>b</li></ul></li></title>');
+    expect((await rejection(engine.render('loop', { again: false }, { locale: undefined }))).message).toBe(
+      'partials/loop.html:1:24: {{> loop}} includes itself in another part of the HTML than it starts in',
+    );
+  });
+
+  it('reads a partial included from the same place once', async () => {
+    // Each partial includes the next twice: read once per include, that would be 2^22 reads
+    const files: Record<string, string> = { 't.html': '<p>{{> p0}}</p>', 'partials/p22.html': '<b>{{ v }}</b>' };
+    for (let i = 0; i < 22; i++) {
+      files[`partials/p${i}.html`] = `<i>{{ v }}</i>{{#if more}}{{> p${i + 1}}}{{> p${i + 1}}}{{/if}}`;
+    }
+    const { engine } = setup(files);
+    expect((await engine.render('t', { v: 'v' }, { locale: undefined })).html).toBe('<p><i>v</i></p>');
+  });
+
+  it('refuses a template that ends inside a tag when a layout goes around it', async () => {
+    const { engine } = setup(
+      { 't.html': '<a href="https://shop.example" ', 'layout.html': '{{{ body }}}title={{ name }}>Shop</a>' },
+      { layout: 'layout' },
+    );
+    expect((await rejection(engine.render('t', { name: 'x onmouseover=alert(1)' }, { locale: undefined }))).message).toBe(
+      't.html: it ends inside a tag, a comment or a raw text element such as <style>, where the layout goes on',
+    );
+  });
+
+  it('takes partials wherever their values land as the same HTML in one file would', async () => {
+    const { engine } = setup({
+      'a.html':
+        '<style>{{> css}}</style><p style="{{> cell}}">{{> sign}}</p><!-- {{> sign}} --><!--[if mso]>{{> sign}}<![endif]-->',
+      'a.txt': 'x={{> sign}}',
+      'b.html':
+        '<table {{> table-reset}}><tr><td nowrap {{> padded}}><a href="{{ url }}" {{> target}}>Shop</a></td>' +
+        '<td {{> flags}}title="{{ name }}">{{> mso}}</td></tr></table><a title="{{> quote}}">Shop</a>',
+      'partials/css.html': 'p { color: {{ color }} }',
+      'partials/cell.html': "padding:8px;font-family:'Arial'",
+      'partials/sign.html': '<b>{{ name }}</b>',
+      'partials/sign.txt': '{{ name }}',
+      'partials/table-reset.html': 'role="presentation" cellpadding="0" cellspacing="0"',
+      'partials/padded.html': 'style="padding:{{ pad }}"',
+      'partials/target.html': '{{#if external}}target="_blank"{{/if}}',
+      'partials/flags.html': 'nowrap ',
+      'partials/mso.html': '<!--[if mso]><table><tr><td><!-- spacer --></td></tr></table><![endif]-->',
+      'partials/quote.html': 'x" data-name="{{ name }}',
+    });
+    expect(await engine.render('a', { name: 'Ann', color: 'red' }, { locale: undefined })).toEqual({
+      html:
+        "<style>p { color: red }</style><p style=\"padding:8px;font-family:'Arial'\"><b>Ann</b></p>" +
+        '<!-- <b>Ann</b> --><!--[if mso]><b>Ann</b><![endif]-->',
+      text: 'x=Ann',
+    });
+    const context = { name: 'Ann "A"', url: 'https://shop.example', pad: '8px', external: true };
+    expect((await engine.render('b', context, { locale: undefined })).html).toBe(
+      '<table role="presentation" cellpadding="0" cellspacing="0"><tr><td nowrap style="padding:8px">' +
+        '<a href="https://shop.example" target="_blank">Shop</a></td><td nowrap title="Ann &quot;A&quot;">' +
+        '<!--[if mso]><table><tr><td><!-- spacer --></td></tr></table><![endif]--></td></tr></table>' +
+        '<a title="x" data-name="Ann &quot;A&quot;">Shop</a>',
+    );
+  });
+
   it("doesn't check .txt templates, which aren't HTML", async () => {
     const { engine } = setup({ 'a.html': 'a', 'a.txt': '<a href={{ url }}>' });
     expect((await engine.render('a', { url: 'x y' }, { locale: undefined })).text).toBe('<a href=x y>');

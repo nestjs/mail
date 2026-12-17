@@ -5,6 +5,7 @@ import type { FileTemplateEngineOptions, MailTemplateRenderOptions } from '../in
 import { unsafeHtml } from '../message/html.util.js';
 import { MailTemplateEngine } from './mail-template.engine.js';
 import {
+  checkPlacement,
   compileTemplate,
   type CompiledTemplate,
   renderTemplate,
@@ -40,6 +41,9 @@ const EXTENSIONS: Record<TemplateKind, string> = { html: '.html', text: '.txt' }
  * `../`, `{{> partial}}` and `{{! comments }}`. No helpers: the mail class prepares the
  * values. Escaping protects element content and quoted attribute values, so a `{{ }}`
  * anywhere else in a tag, or right after a `<`, is a compile error, as with the `html` tag.
+ * The same check runs again with the partials in place, once per template and locale, since a
+ * partial's values land where it is included; a template a layout goes around must end in
+ * element content.
  */
 export class FileTemplateEngine extends MailTemplateEngine {
   private readonly dir: string;
@@ -47,6 +51,8 @@ export class FileTemplateEngine extends MailTemplateEngine {
   private readonly cache: boolean;
   /** By path relative to `dir`: the compiled file, or `undefined` when there is no such file. */
   private readonly files = new Map<string, Promise<CompiledTemplate | undefined>>();
+  /** HTML templates read with their partials in place, by locale: whether they end in element content. */
+  private readonly placed = new WeakMap<CompiledTemplate, Map<string | undefined, boolean>>();
 
   constructor(options: FileTemplateEngineOptions) {
     super();
@@ -95,9 +101,17 @@ export class FileTemplateEngine extends MailTemplateEngine {
 
   /** The template with its partials, wrapped in the layout (the text layout only if there is one). */
   private async renderFile(template: CompiledTemplate, context: object, locale: string | undefined): Promise<string> {
-    const body = renderTemplate(template, context, await this.partials(template, locale));
+    const partials = await this.partials(template, locale);
+    const endsInContent = this.place(template, partials, locale);
+    const body = renderTemplate(template, context, partials);
     if (this.layout === undefined) {
       return body;
+    }
+    if (!endsInContent) {
+      throw new MailTemplateError(
+        'it ends inside a tag, a comment or a raw text element such as <style>, where the layout goes on',
+        { file: template.file, shownAs: template.shownAs },
+      );
     }
 
     const layout = await this.find(this.layout, template.kind, locale);
@@ -113,7 +127,31 @@ export class FileTemplateEngine extends MailTemplateEngine {
 
     // SafeHtml, so the layout inserts it as it is with either {{{ body }}} or {{ body }}
     const wrapped = { ...context, body: template.kind === 'html' ? unsafeHtml(body) : body };
-    return renderTemplate(layout, wrapped, await this.partials(layout, locale));
+    const layoutPartials = await this.partials(layout, locale);
+    this.place(layout, layoutPartials, locale);
+    return renderTemplate(layout, wrapped, layoutPartials);
+  }
+
+  /** Checks once per template and locale where the values land with the partials in place. */
+  private place(
+    template: CompiledTemplate,
+    partials: ReadonlyMap<string, CompiledTemplate>,
+    locale: string | undefined,
+  ): boolean {
+    if (template.kind !== 'html') {
+      return true;
+    }
+    let byLocale = this.placed.get(template);
+    if (!byLocale) {
+      byLocale = new Map();
+      this.placed.set(template, byLocale);
+    }
+    let endsInContent = byLocale.get(locale);
+    if (endsInContent === undefined) {
+      endsInContent = checkPlacement(template, partials);
+      byLocale.set(locale, endsInContent);
+    }
+    return endsInContent;
   }
 
   /** Every partial `template` includes, directly or through other partials, by name. */
