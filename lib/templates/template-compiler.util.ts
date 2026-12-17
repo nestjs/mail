@@ -48,26 +48,8 @@ export interface CompiledTemplate {
   readonly shownAs: string;
   readonly kind: TemplateKind;
   readonly nodes: readonly TemplateNode[];
-  /**
-   * The partials it includes, where, and in which part of the HTML (`content` in a text
-   * template), so they are loaded and checked before it renders.
-   */
-  readonly partials: readonly PartialInclude[];
-  /** An HTML template that ends outside element content (in an unclosed tag, comment or `<style>`). */
-  readonly endsOutsideContent: boolean;
-  /** An HTML template that can't end a comment it is included in, whatever its values and partials insert. */
-  readonly commentSafe: boolean;
-  /** Its own text, without what values and partials insert. */
-  readonly literal: string;
-  /** Text only: no values, blocks or partials, so `literal` is what it renders. */
-  readonly static: boolean;
-}
-
-export interface PartialInclude {
-  name: string;
-  at: TemplatePosition;
-  /** Where it lands in the HTML: element content, a comment, a raw text element, between attributes or in a quoted value. */
-  region: 'content' | 'comment' | 'raw' | 'attributes' | 'double' | 'single';
+  /** The partials it includes, and where, so they are loaded before it renders. */
+  readonly partials: readonly { name: string; at: TemplatePosition }[];
 }
 
 type TagKind = 'value' | 'raw' | 'comment' | 'open' | 'close' | 'else' | 'partial';
@@ -98,7 +80,7 @@ export function compileTemplate(
   };
 
   const nodes: TemplateNode[] = [];
-  const partials: PartialInclude[] = [];
+  const partials: { name: string; at: TemplatePosition }[] = [];
   const open: {
     name: string;
     tag: string;
@@ -122,43 +104,13 @@ export function compileTemplate(
   // lands depends only on it, since escaped values contain no `<`, `>` or quotes
   let literal = '';
   const scanner = new HtmlScanner();
-  // The file read inside a comment that may already end with `--`, with `--` for each value and
-  // partial: if it leaves the comment, it can end one it is included in
-  const comment = file.kind === 'html' ? new HtmlScanner().write('<!----') : undefined;
-  let commentSafe = true;
-  const inComment = (chunk: string) => {
-    if (!comment || !commentSafe) {
-      return;
-    }
-    for (const c of chunk) {
-      comment.write(c);
-      if (comment.region !== 'comment') {
-        commentSafe = false;
-        return;
-      }
-    }
-  };
-
-  // A partial in a comment, until the text after it is checked
-  let followed: { start: number; body: string } | undefined;
 
   for (const token of tokenize(text, fail)) {
-    if (followed && token.type === 'text' && /^-?!?>/.test(token.value)) {
-      fail(
-        followed.start,
-        `{{> ${followed.body}}} is followed by "${token.value.slice(0, token.value.indexOf('>') + 1)}", which ends the comment it is in ` +
-          'if the partial ends with dashes: put a space between them',
-      );
-    }
-    if (token.type === 'text' && token.value) {
-      followed = undefined;
-    }
     if (token.type === 'text') {
       if (token.value) {
         target().push({ type: 'text', value: token.value });
         literal += token.value;
         scanner.write(token.value);
-        inComment(token.value);
       }
       continue;
     }
@@ -185,7 +137,6 @@ export function compileTemplate(
           // Its dashes may end a comment it is in, as `{{ x }}>` does with `--`: read it as `--`,
           // which ends the comment wherever some value would
           scanner.write('--');
-          inComment('--');
         }
         target().push({ type: 'value', path, raw: kind === 'raw', at: at(start) });
         break;
@@ -241,25 +192,8 @@ export function compileTemplate(
         if (!TEMPLATE_NAME.test(name)) {
           fail(start, `invalid partial name {{> ${body}}}: use letters, digits, "-" and "_", with "/" between folders`);
         }
-        // A partial is read as element content on its own, so the values it inserts are checked from there:
-        // between attributes, `title={{ name }}` in it would be an unquoted value that escaping can't protect.
-        // In a comment, a raw text element or a quoted value, the engine checks that the partial doesn't end it
-        const region = file.kind === 'html' ? scanner.region : 'content';
-        if (region === 'tag') {
-          return fail(
-            start,
-            `{{> ${body}}} is inside a tag, where the values it inserts can't be checked: ` +
-              'include it in element content, in a quoted attribute value, or between attributes',
-          );
-        }
-        if (region === 'comment') {
-          // Like a value, it may end with dashes: the text after it must not end the comment with them
-          followed = { start, body };
-          scanner.write('--');
-        }
-        inComment('--');
         target().push({ type: 'partial', name, indent: token.indent ?? '', at: at(start) });
-        partials.push({ name, at: at(start), region });
+        partials.push({ name, at: at(start) });
         break;
       }
     }
@@ -270,17 +204,70 @@ export function compileTemplate(
     fail(unclosed.start, `${unclosed.tag} is never closed (expected {{/${unclosed.name}}})`);
   }
 
-  return {
-    file: file.path,
-    shownAs: file.shownAs,
-    kind: file.kind,
-    nodes,
-    partials,
-    endsOutsideContent: file.kind === 'html' && scanner.region !== 'content',
-    commentSafe,
-    literal,
-    static: nodes.every((node) => node.type === 'text'),
+  return { file: file.path, shownAs: file.shownAs, kind: file.kind, nodes, partials };
+}
+
+/**
+ * Reads an HTML template as `compileTemplate()` does, with each partial's text where it is
+ * included: a partial is compiled on its own, from element content, but its values land
+ * wherever the template puts it. Throws if one lands in a tag outside a quoted value, and
+ * tells whether the template ends in element content.
+ */
+export function checkPlacement(template: CompiledTemplate, partials: ReadonlyMap<string, CompiledTemplate>): boolean {
+  const scanner = new HtmlScanner();
+  // The partials being read, with where they start; one that includes itself is read once, so it
+  // must be included there again and end there
+  const reading = new Map<CompiledTemplate, { start: string; again: boolean }>();
+  const fail = (file: CompiledTemplate, at: TemplatePosition, problem: string): never => {
+    throw new MailTemplateError(problem, { file: file.file, shownAs: file.shownAs, ...at });
   };
+  // `where` says why a value is checked again: the file it is in was read on its own when compiled
+  const read = (file: CompiledTemplate, nodes: readonly TemplateNode[], where: string) => {
+    for (const node of nodes) {
+      if (node.type === 'text') {
+        scanner.write(node.value);
+      } else if (node.type === 'value' && !node.raw) {
+        if (scanner.context === 'tag') {
+          fail(
+            file,
+            node.at,
+            `{{ ${node.path.source} }} is inside a tag but not in a quoted attribute value, ` +
+              `where escaping can't protect it (${where})`,
+          );
+        }
+        scanner.write('--');
+      } else if (node.type === 'if' || node.type === 'each') {
+        read(file, node.body, where);
+        read(file, node.otherwise, where);
+      } else if (node.type === 'partial') {
+        const partial = partials.get(node.name);
+        if (!partial) {
+          continue;
+        }
+        const current = reading.get(partial);
+        if (current) {
+          current.again = true;
+          if (scanner.position !== current.start) {
+            fail(file, node.at, `{{> ${node.name}}} includes itself in another part of the HTML than it starts in`);
+          }
+          continue;
+        }
+        const entry = { start: scanner.position, again: false };
+        reading.set(partial, entry);
+        read(partial, partial.nodes, `as ${file.shownAs}:${node.at.line}:${node.at.column} includes it`);
+        reading.delete(partial);
+        if (entry.again && scanner.position !== entry.start) {
+          fail(
+            file,
+            node.at,
+            `{{> ${node.name}}} includes itself, but ends in another part of the HTML than it starts in`,
+          );
+        }
+      }
+    }
+  };
+  read(template, template.nodes, 'with the partials before it in place');
+  return scanner.inContent;
 }
 
 /** Renders a compiled template with `context`. `partials` holds every partial it (and they) include. */
