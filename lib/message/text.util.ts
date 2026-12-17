@@ -46,12 +46,14 @@ const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|
  * has none: paragraphs and headings become blank-line separated blocks, list items get a
  * `- ` bullet, table cells are separated by spaces, and links keep their target:
  * `Track your order (https://shop.example.com/orders/42)`. A `<` that doesn't start a tag,
- * as in `Orders < $50`, stays in the text, as a browser shows it.
+ * as in `Orders < $50`, stays in the text, and a `<pre>` block keeps its lines.
  */
 export function htmlToText(source: string): string {
+  const preformatted: string[] = [];
   let text = source
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(PRE, (_match, inner: string) => setAside(preformattedText(inner), preformatted))
     .replace(/\s+/g, ' ');
 
   text = text.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_match, attributes: string, label: string) => {
@@ -83,7 +85,26 @@ export function htmlToText(source: string): string {
     .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(SET_ASIDE, (match, index: string) => preformatted[Number(index)] ?? match);
+}
+
+const PRE = /<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi;
+const SET_ASIDE = /\u0000(\d+)\u0000/g;
+
+/** A placeholder, on its own paragraph, that whitespace collapsing leaves alone. */
+function setAside(text: string, store: string[]): string {
+  if (!text) {
+    return '<p></p>';
+  }
+  store.push(text);
+  return `<p>\u0000${store.length - 1}\u0000</p>`;
+}
+
+/** A `<pre>` block's text with its lines and indentation, as a browser shows it. */
+function preformattedText(inner: string): string {
+  const text = decodeEntities(stripTags(inner.replace(/<br\b[^>]*>/gi, '\n')));
+  return text.replace(/\r\n?/g, '\n').replace(/^\n/, '').trimEnd();
 }
 
 /**
