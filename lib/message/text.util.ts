@@ -45,7 +45,8 @@ const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|
  * A plain-text version of an HTML body, for the `text/plain` alternative when a mail
  * has none: paragraphs and headings become blank-line separated blocks, list items get a
  * `- ` bullet, table cells are separated by spaces, and links keep their target:
- * `Track your order (https://shop.example.com/orders/42)`.
+ * `Track your order (https://shop.example.com/orders/42)`. A `<` that doesn't start a tag,
+ * as in `Orders < $50`, stays in the text, as a browser shows it.
  */
 export function htmlToText(source: string): string {
   let text = source
@@ -85,8 +86,12 @@ export function htmlToText(source: string): string {
     .trim();
 }
 
+/**
+ * Only a `<` followed by a letter, `/`, `!` or `?` starts a tag, a comment or a
+ * declaration: a bare one, as in `a < b` or `<3`, is text, so it stays.
+ */
 function stripTags(html: string): string {
-  return html.replace(/<[^>]*>/g, '');
+  return html.replace(/<[a-z/!?][^>]*>/gi, '');
 }
 
 function attributeValue(attributes: string, name: string): string | undefined {
