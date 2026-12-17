@@ -214,10 +214,14 @@ export function compileTemplate(
  * tells whether the template ends in element content.
  */
 export function checkPlacement(template: CompiledTemplate, partials: ReadonlyMap<string, CompiledTemplate>): boolean {
-  const scanner = new HtmlScanner();
+  let scanner = new HtmlScanner();
   // The partials being read, with where they start; one that includes itself is read once, so it
   // must be included there again and end there
   const reading = new Map<CompiledTemplate, { start: string; again: boolean }>();
+  let includedAgain = 0;
+  // Where a partial read from a place ends, for one that didn't include itself or a partial around it:
+  // read from there again, it would read the same way, so it is read once
+  const readOnce = new Map<string, HtmlScanner>();
   const fail = (file: CompiledTemplate, at: TemplatePosition, problem: string): never => {
     throw new MailTemplateError(problem, { file: file.file, shownAs: file.shownAs, ...at });
   };
@@ -244,18 +248,31 @@ export function checkPlacement(template: CompiledTemplate, partials: ReadonlyMap
         if (!partial) {
           continue;
         }
+        // A standalone partial is rendered indented like its tag
+        scanner.write(node.indent);
         const current = reading.get(partial);
         if (current) {
+          includedAgain++;
           current.again = true;
           if (scanner.position !== current.start) {
             fail(file, node.at, `{{> ${node.name}}} includes itself in another part of the HTML than it starts in`);
           }
           continue;
         }
+        const key = `${partial.file}\n${scanner.position}`;
+        const end = readOnce.get(key);
+        if (end) {
+          scanner = end.copy();
+          continue;
+        }
         const entry = { start: scanner.position, again: false };
+        const before = includedAgain;
         reading.set(partial, entry);
         read(partial, partial.nodes, `as ${file.shownAs}:${node.at.line}:${node.at.column} includes it`);
         reading.delete(partial);
+        if (includedAgain === before) {
+          readOnce.set(key, scanner.copy());
+        }
         if (entry.again && scanner.position !== entry.start) {
           fail(
             file,

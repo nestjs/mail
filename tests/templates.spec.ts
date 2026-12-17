@@ -542,6 +542,7 @@ describe('FileTemplateEngine: values inside tags', () => {
       'value-dashes.html': '<!-- {{> dashes}} -->',
       'nested.html': '<!--{{> dash}} <a href={{ url }}>Shop</a> -->',
       'style.html': '<style>{{> close-style}} <a href={{ url }}>Shop</a></style>',
+      'indent.html': '<{{> indented}}<img {{> url}}>-->',
       'partials/open.html': '<a href="https://shop.example" ',
       'partials/unquoted.html': 'border=0',
       'partials/textarea.html': 'x="1"><textarea ',
@@ -550,6 +551,9 @@ describe('FileTemplateEngine: values inside tags', () => {
       'partials/dash.html': '-{{> gt}}',
       'partials/gt.html': '->',
       'partials/close-style.html': '</style>',
+      'partials/indented.html': '  {{> bang}}\n',
+      'partials/bang.html': '!--',
+      'partials/url.html': '{{ url }}',
     });
     const context = { name: 'x onmouseover=alert(1)', url: 'x onmouseover=alert(1)', note: '--' };
     const message = async (name: string) => (await rejection(engine.render(name, context, { locale: undefined }))).message;
@@ -563,6 +567,8 @@ describe('FileTemplateEngine: values inside tags', () => {
     expect(await message('value-dashes')).toMatch(/^partials\/dashes\.html:1:30: \{\{ url \}\} .* \(as value-dashes\.html:1:6 includes it\)$/);
     expect(await message('nested')).toBe(`nested.html:1:24: {{ url }} ${after}`);
     expect(await message('style')).toBe(`style.html:1:34: {{ url }} ${after}`);
+    // A standalone partial is indented like its tag, here right after "<", where the space keeps "!--" from opening a comment
+    expect(await message('indent')).toMatch(/^partials\/url\.html:1:1: \{\{ url \}\} .* \(as indent\.html:1:21 includes it\)$/);
   });
 
   it('refuses a partial that includes itself in another part of the HTML', async () => {
@@ -571,12 +577,24 @@ describe('FileTemplateEngine: values inside tags', () => {
       'loop.html': '<p>{{> loop}}</p>',
       'partials/tree.html': '<li>{{ name }}{{#each children}}<ul>{{> tree}}</ul>{{/each}}</li>',
       'partials/loop.html': '<b title="{{#if again}}{{> loop}}{{/if}}">',
+      'title.html': '<title>{{> tree}}</title>',
     });
     const tree = { name: 'a', children: [{ name: 'b', children: [] }] };
     expect((await engine.render('tree', tree, { locale: undefined })).html).toBe('<ul><li>a<ul><li>b</li></ul></li></ul>');
+    expect((await engine.render('title', tree, { locale: undefined })).html).toBe('<title><li>a<ul><li>b</li></ul></li></title>');
     expect((await rejection(engine.render('loop', { again: false }, { locale: undefined }))).message).toBe(
       'partials/loop.html:1:24: {{> loop}} includes itself in another part of the HTML than it starts in',
     );
+  });
+
+  it('reads a partial included from the same place once', async () => {
+    // Each partial includes the next twice: read once per include, that would be 2^22 reads
+    const files: Record<string, string> = { 't.html': '<p>{{> p0}}</p>', 'partials/p22.html': '<b>{{ v }}</b>' };
+    for (let i = 0; i < 22; i++) {
+      files[`partials/p${i}.html`] = `<i>{{ v }}</i>{{#if more}}{{> p${i + 1}}}{{> p${i + 1}}}{{/if}}`;
+    }
+    const { engine } = setup(files);
+    expect((await engine.render('t', { v: 'v' }, { locale: undefined })).html).toBe('<p><i>v</i></p>');
   });
 
   it('refuses a template that ends inside a tag when a layout goes around it', async () => {
