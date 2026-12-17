@@ -1,4 +1,20 @@
+/**
+ * The HTML 4 Latin-1 entities, U+00A0 to U+00FF in order: the accented letters of most
+ * European languages (`&eacute;`, `&Uuml;`, `&ntilde;`), as editors and templates write them.
+ */
+const LATIN_1_NAMES = [
+  'nbsp', 'iexcl', 'cent', 'pound', 'curren', 'yen', 'brvbar', 'sect', 'uml', 'copy', 'ordf', 'laquo',
+  'not', 'shy', 'reg', 'macr', 'deg', 'plusmn', 'sup2', 'sup3', 'acute', 'micro', 'para', 'middot',
+  'cedil', 'sup1', 'ordm', 'raquo', 'frac14', 'frac12', 'frac34', 'iquest', 'Agrave', 'Aacute', 'Acirc', 'Atilde',
+  'Auml', 'Aring', 'AElig', 'Ccedil', 'Egrave', 'Eacute', 'Ecirc', 'Euml', 'Igrave', 'Iacute', 'Icirc', 'Iuml',
+  'ETH', 'Ntilde', 'Ograve', 'Oacute', 'Ocirc', 'Otilde', 'Ouml', 'times', 'Oslash', 'Ugrave', 'Uacute', 'Ucirc',
+  'Uuml', 'Yacute', 'THORN', 'szlig', 'agrave', 'aacute', 'acirc', 'atilde', 'auml', 'aring', 'aelig', 'ccedil',
+  'egrave', 'eacute', 'ecirc', 'euml', 'igrave', 'iacute', 'icirc', 'iuml', 'eth', 'ntilde', 'ograve', 'oacute',
+  'ocirc', 'otilde', 'ouml', 'divide', 'oslash', 'ugrave', 'uacute', 'ucirc', 'uuml', 'yacute', 'thorn', 'yuml',
+];
+
 const NAMED_ENTITIES: Record<string, string> = {
+  ...latin1Entities(),
   amp: '&',
   lt: '<',
   gt: '>',
@@ -22,18 +38,53 @@ const NAMED_ENTITIES: Record<string, string> = {
   times: '×',
   zwnj: '',
   zwj: '',
+  // Invisible in a browser, so nothing in the text
+  shy: '',
+  lrm: '',
+  rlm: '',
+  // Spaces, as nbsp
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  // Letters and quotes beyond Latin-1
+  OElig: 'Œ',
+  oelig: 'œ',
+  Scaron: 'Š',
+  scaron: 'š',
+  Yuml: 'Ÿ',
+  sbquo: '‚',
+  bdquo: '„',
+  lsaquo: '‹',
+  rsaquo: '›',
 };
 
-/** Decodes numeric character references and the common named entities. */
+function latin1Entities(): Record<string, string> {
+  return Object.fromEntries(LATIN_1_NAMES.map((name, index) => [name, String.fromCodePoint(0xa0 + index)]));
+}
+
+/**
+ * Decodes numeric character references and the common named entities: the Latin-1 set and
+ * the usual typographic ones. `&Eacute;` is É and `&eacute;` é; a name not found as written
+ * is looked up in lower case, as `&AMP;` or `&MDASH;`.
+ */
 export function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
-    if (entity[0] === '#') {
-      const code = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : match;
-    }
-    const name = entity.toLowerCase();
-    return Object.hasOwn(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match;
-  });
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match, entity: string) =>
+    entity[0] === '#' ? (numericEntity(entity) ?? match) : (namedEntity(entity) ?? match),
+  );
+}
+
+/** `#233` or `#xE9`, or undefined for a code point that isn't a character. */
+function numericEntity(entity: string): string | undefined {
+  const code = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : undefined;
+}
+
+function namedEntity(name: string): string | undefined {
+  if (Object.hasOwn(NAMED_ENTITIES, name)) {
+    return NAMED_ENTITIES[name];
+  }
+  const lower = name.toLowerCase();
+  return Object.hasOwn(NAMED_ENTITIES, lower) ? NAMED_ENTITIES[lower] : undefined;
 }
 
 const BLOCK_END = /<\/(p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\s*>/gi;
