@@ -116,6 +116,13 @@ describe('htmlToText()', () => {
     expect(htmlToText('<HEAD><TITLE>t</TITLE></HEAD><SCRIPT>x()</SCRIPT><Style>p{}</Style><P>Body</P>')).toBe('Body');
   });
 
+  it('keeps a bare < as text, as a browser does, instead of dropping the words up to the next tag', () => {
+    expect(htmlToText('<p>Orders < $50 ship in <b>3 days</b></p>')).toBe('Orders < $50 ship in 3 days');
+    expect(htmlToText('<table><tr><td>We <3 you</td><td>Ada</td></tr></table>')).toBe('We <3 you Ada');
+    expect(htmlToText(html`<p>a < ${'b'} and <i>c</i></p>`.value)).toBe('a < b and c');
+    expect(htmlToText('<p>a <!x> b <?y> c </ z> d</p>')).toBe('a b c d');
+  });
+
   it('turns table rows into lines', () => {
     expect(htmlToText('<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Dune</td><td>2</td></tr></table>')).toBe('Item Qty\nDune 2');
   });
