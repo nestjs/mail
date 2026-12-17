@@ -76,6 +76,26 @@ describe('entities', () => {
 });
 
 describe('htmlToText()', () => {
+  it('keeps the lines and indentation of a pre block', () => {
+    const html =
+      '<p>Your receipt:</p><pre>\nItem      Qty  Price\nT-shirt     2  &euro;30\n  <b>Total</b>      &euro;30\n</pre><p>Thanks!</p>';
+    expect(htmlToText(html)).toBe('Your receipt:\n\nItem      Qty  Price\nT-shirt     2  €30\n  Total      €30\n\nThanks!');
+  });
+
+  it('leaves no blank lines for an empty pre block', () => {
+    expect(htmlToText('<p>a</p><pre>\n\n</pre><p>b</p>')).toBe('a\n\nb');
+  });
+
+  it('keeps the breaks of a pre block written on one line with br tags', () => {
+    expect(htmlToText('<pre>ERROR db timeout<br>  at query (db.js:12)</pre>')).toBe('ERROR db timeout\n  at query (db.js:12)');
+  });
+
+  it('keeps the target of a link inside a pre block', () => {
+    expect(htmlToText('<pre>see <a href="https://dash.example.com/i/42">incident</a>\n  next</pre>')).toBe(
+      'see incident (https://dash.example.com/i/42)\n  next',
+    );
+  });
+
   it('turns a French html body with entities into readable text', () => {
     expect(htmlToText('<p>Votre commande a &eacute;t&eacute; exp&eacute;di&eacute;e.</p><p>&Agrave; bient&ocirc;t&nbsp;!</p>')).toBe(
       'Votre commande a été expédiée.\n\nÀ bientôt !',

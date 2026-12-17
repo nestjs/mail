@@ -97,26 +97,17 @@ const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|
  * has none: paragraphs and headings become blank-line separated blocks, list items get a
  * `- ` bullet, table cells are separated by spaces, and links keep their target:
  * `Track your order (https://shop.example.com/orders/42)`. A `<` that doesn't start a tag,
- * as in `Orders < $50`, stays in the text, as a browser shows it.
+ * as in `Orders < $50`, stays in the text, and a `<pre>` block keeps its lines.
  */
 export function htmlToText(source: string): string {
+  const preformatted: string[] = [];
   let text = source
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(PRE, (_match, inner: string) => setAside(preformattedText(inner), preformatted))
     .replace(/\s+/g, ' ');
 
-  text = text.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_match, attributes: string, label: string) => {
-    const href = attributeValue(attributes, 'href');
-    const inner = stripTags(label.replace(LABEL_BREAK, ' ')).trim();
-    if (!href || href.startsWith('#') || /^javascript:/i.test(href)) {
-      return inner;
-    }
-    const target = href.replace(/^mailto:/i, '');
-    // `href` has its entities decoded, so compare it with the label decoded too, and
-    // without the spaces a break added (a long URL wrapped with a `<br>`)
-    const shown = decodeEntities(stripTags(label).trim());
-    return !inner || shown === target || shown === href ? target : `${inner} (${target})`;
-  });
+  text = text.replace(LINK, linkText);
 
   text = text
     .replace(/<br\b[^>]*>/gi, '\n')
@@ -134,7 +125,42 @@ export function htmlToText(source: string): string {
     .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(SET_ASIDE, (match, index: string) => preformatted[Number(index)] ?? match);
+}
+
+const LINK = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
+
+/** A link's label followed by its target: `Track your order (https://shop.example.com/orders/42)`. */
+function linkText(_match: string, attributes: string, label: string): string {
+  const href = attributeValue(attributes, 'href');
+  const inner = stripTags(label.replace(LABEL_BREAK, ' ')).trim();
+  if (!href || href.startsWith('#') || /^javascript:/i.test(href)) {
+    return inner;
+  }
+  const target = href.replace(/^mailto:/i, '');
+  // `href` has its entities decoded, so compare it with the label decoded too, and
+  // without the spaces a break added (a long URL wrapped with a `<br>`)
+  const shown = decodeEntities(stripTags(label).trim());
+  return !inner || shown === target || shown === href ? target : `${inner} (${target})`;
+}
+
+const PRE = /<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi;
+const SET_ASIDE = /\ue000(\d+)\ue000/g;
+
+/** A placeholder, on its own paragraph, that whitespace collapsing leaves alone. */
+function setAside(text: string, store: string[]): string {
+  if (!text) {
+    return '<p></p>';
+  }
+  store.push(text);
+  return `<p>\ue000${store.length - 1}\ue000</p>`;
+}
+
+/** A `<pre>` block's text with its lines and indentation, as a browser shows it. */
+function preformattedText(inner: string): string {
+  const text = decodeEntities(stripTags(inner.replace(LINK, linkText).replace(/<br\b[^>]*>/gi, '\n')));
+  return text.replace(/\r\n?/g, '\n').replace(/^\n/, '').trimEnd();
 }
 
 /**
