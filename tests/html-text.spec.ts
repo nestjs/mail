@@ -90,6 +90,12 @@ describe('htmlToText()', () => {
     expect(htmlToText('<pre>ERROR db timeout<br>  at query (db.js:12)</pre>')).toBe('ERROR db timeout\n  at query (db.js:12)');
   });
 
+  it('keeps the target of a link inside a pre block', () => {
+    expect(htmlToText('<pre>see <a href="https://dash.example.com/i/42">incident</a>\n  next</pre>')).toBe(
+      'see incident (https://dash.example.com/i/42)\n  next',
+    );
+  });
+
   it('turns a French html body with entities into readable text', () => {
     expect(htmlToText('<p>Votre commande a &eacute;t&eacute; exp&eacute;di&eacute;e.</p><p>&Agrave; bient&ocirc;t&nbsp;!</p>')).toBe(
       'Votre commande a été expédiée.\n\nÀ bientôt !',
