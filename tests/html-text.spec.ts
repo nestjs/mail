@@ -53,6 +53,23 @@ describe('entities', () => {
     expect(decodeEntities('&bogus; &#0; &#xD800; &#x110000; & amp;')).toBe('&bogus; &#0; &#xD800; &#x110000; & amp;');
   });
 
+  it('decodes the accented letters of the Latin-1 set, upper and lower case apart', () => {
+    expect(decodeEntities('&Eacute;t&eacute; &agrave; S&atilde;o Paulo, &Uuml;ber, se&ntilde;or')).toBe(
+      'Été à São Paulo, Über, señor',
+    );
+    expect(decodeEntities('&AElig;&aelig; &ETH;&eth; &THORN;&thorn; &szlig;')).toBe('Ææ Ðð Þþ ß');
+  });
+
+  it('decodes the names with digits and the letters and quotes beyond Latin-1', () => {
+    expect(decodeEntities('m&sup2; &frac12; &deg;C &laquo;&nbsp;c&oelig;ur&nbsp;&raquo; &bdquo;ja&ldquo;')).toBe(
+      'm² ½ °C « cœur » „ja“',
+    );
+  });
+
+  it('leaves out the invisible soft hyphen and direction marks', () => {
+    expect(decodeEntities('Donau&shy;dampf&shy;schiff &lrm;abc&rlm;')).toBe('Donaudampfschiff abc');
+  });
+
   it('leaves a name that only Object.prototype knows as it is', () => {
     expect(decodeEntities('&constructor; &Constructor;')).toBe('&constructor; &Constructor;');
   });
@@ -71,6 +88,12 @@ describe('htmlToText()', () => {
 
   it('keeps the breaks of a pre block written on one line with br tags', () => {
     expect(htmlToText('<pre>ERROR db timeout<br>  at query (db.js:12)</pre>')).toBe('ERROR db timeout\n  at query (db.js:12)');
+  });
+
+  it('turns a French html body with entities into readable text', () => {
+    expect(htmlToText('<p>Votre commande a &eacute;t&eacute; exp&eacute;di&eacute;e.</p><p>&Agrave; bient&ocirc;t&nbsp;!</p>')).toBe(
+      'Votre commande a été expédiée.\n\nÀ bientôt !',
+    );
   });
 
   it('keeps the label only for fragment and javascript: links', () => {
