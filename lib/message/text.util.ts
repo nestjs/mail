@@ -90,7 +90,7 @@ export function htmlToText(source: string): string {
 }
 
 const PRE = /<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi;
-const SET_ASIDE = /\u0000(\d+)\u0000/g;
+const SET_ASIDE = /\ue000(\d+)\ue000/g;
 
 /** A placeholder, on its own paragraph, that whitespace collapsing leaves alone. */
 function setAside(text: string, store: string[]): string {
@@ -98,7 +98,7 @@ function setAside(text: string, store: string[]): string {
     return '<p></p>';
   }
   store.push(text);
-  return `<p>\u0000${store.length - 1}\u0000</p>`;
+  return `<p>\ue000${store.length - 1}\ue000</p>`;
 }
 
 /** A `<pre>` block's text with its lines and indentation, as a browser shows it. */
