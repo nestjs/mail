@@ -93,7 +93,7 @@ export interface MailContent {
    * HTML (the output of React Email, MJML or another template engine).
    */
   html?: string | SafeHtml;
-  /** The plain-text body. Derived from `html` when omitted. */
+  /** The plain-text body. Derived from `html` when omitted, its entities decoded: `&eacute;` is é. */
   text?: string;
   /** Not with `html` or `text`: see `MailTemplateContent`. */
   template?: never;
