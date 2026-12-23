@@ -87,15 +87,16 @@ function namedEntity(name: string): string | undefined {
   return Object.hasOwn(NAMED_ENTITIES, lower) ? NAMED_ENTITIES[lower] : undefined;
 }
 
-const BLOCK_END = /<\/(p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\s*>/gi;
+const BLOCK_END = /<\/(p|div|h[1-6]|table|caption|ul|ol|dl|blockquote|address|main|section|article|header|footer)\s*>/gi;
 /** Tags that start a new line or cell in the text: in a link's label, they become a space. */
-const LABEL_BREAK = /<\/?(br|hr|li|tr|t[dh]|p|div|h[1-6]|table|ul|ol|blockquote|section|article|header|footer)\b[^>]*>/gi;
+const LABEL_BREAK =
+  /<\/?(br|hr|li|tr|t[dh]|d[td]|p|div|h[1-6]|table|caption|ul|ol|dl|blockquote|address|main|section|article|header|footer)\b[^>]*>/gi;
 const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
 
 /**
  * A plain-text version of an HTML body, for the `text/plain` alternative when a mail
  * has none: paragraphs and headings become blank-line separated blocks, list items get a
- * `- ` bullet, table cells are separated by spaces, and links keep their target:
+ * `- ` bullet, table cells (and a `<dt>` and its `<dd>`) are separated by spaces, and links keep their target:
  * `Track your order (https://shop.example.com/orders/42)`. A `<` that doesn't start a tag,
  * as in `Orders < $50`, stays in the text, and a `<pre>` block keeps its lines.
  */
@@ -116,8 +117,11 @@ export function htmlToText(source: string): string {
     .replace(/<li\b[^>]*>(?:\s*<(?:p|div)\b[^>]*>)*/gi, '\n- ')
     .replace(/<\/tr\s*>/gi, '\n')
     .replace(/<\/t[dh]\s*>/gi, ' ')
+    // A term and its description share a line, as the cells of a row do
+    .replace(/<dt\b[^>]*>/gi, '\n')
+    .replace(/<dd\b[^>]*>/gi, ' ')
     .replace(BLOCK_END, '\n\n')
-    .replace(/<(p|div|h[1-6]|table|ul|ol|blockquote)\b[^>]*>/gi, (tag) => (/^<div/i.test(tag) ? '\n' : '\n\n'));
+    .replace(/<(p|div|h[1-6]|table|caption|ul|ol|dl|blockquote|address)\b[^>]*>/gi, (tag) => (/^<div/i.test(tag) ? '\n' : '\n\n'));
 
   text = decodeEntities(stripTags(text));
   return text
