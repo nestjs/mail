@@ -118,6 +118,20 @@ describe('htmlToText()', () => {
     expect(htmlToText('<a href="mailto:o&#39;neil@example.com">o&#39;neil@example.com</a>')).toBe("o'neil@example.com");
   });
 
+  it('labels a link that is only an image with its alt text', () => {
+    expect(htmlToText('<a href="https://a.example"><img src="cid:shop" alt="Shop the sale"></a>')).toBe('Shop the sale (https://a.example)');
+    expect(htmlToText("<a href='https://a.example'><img alt='Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;' src=x></a>")).toBe(
+      'Tom & <b>Jerry</b> (https://a.example)',
+    );
+    // A logo with a dark-mode twin, and a tracking image before it
+    expect(htmlToText('<a href="https://a.example"><img alt=""><img alt="Acme"><img alt="Acme"></a>')).toBe('Acme (https://a.example)');
+  });
+
+  it('leaves out the alt text of an image next to the text it illustrates', () => {
+    expect(htmlToText('<a href="https://a.example/mug"><img alt="Blue mug"> Blue mug</a>')).toBe('Blue mug (https://a.example/mug)');
+    expect(htmlToText('<p><img alt="Blue mug"></p><p>Blue mug</p>')).toBe('Blue mug');
+  });
+
   it('keeps the words of a label apart where a br or a block splits them', () => {
     expect(htmlToText('<a href="https://a.example/confirm">Confirm<br>your email</a>')).toBe(
       'Confirm your email (https://a.example/confirm)',

@@ -1,3 +1,5 @@
+import { escapeHtml } from './html.util.js';
+
 /**
  * The HTML 4 Latin-1 entities, U+00A0 to U+00FF in order: the accented letters of most
  * European languages (`&eacute;`, `&Uuml;`, `&ntilde;`), as editors and templates write them.
@@ -98,6 +100,7 @@ const ATTRIBUTE = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|
  * `- ` bullet, table cells are separated by spaces, and links keep their target:
  * `Track your order (https://shop.example.com/orders/42)`. A `<` that doesn't start a tag,
  * as in `Orders < $50`, stays in the text, and a `<pre>` block keeps its lines.
+ * A link that is only an image is labelled with its `alt`.
  */
 export function htmlToText(source: string): string {
   const preformatted: string[] = [];
@@ -134,7 +137,7 @@ const LINK = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
 /** A link's label followed by its target: `Track your order (https://shop.example.com/orders/42)`. */
 function linkText(_match: string, attributes: string, label: string): string {
   const href = attributeValue(attributes, 'href');
-  const inner = stripTags(label.replace(LABEL_BREAK, ' ')).trim();
+  const inner = stripTags(label.replace(LABEL_BREAK, ' ')).trim() || imageLabel(label);
   if (!href || href.startsWith('#') || /^javascript:/i.test(href)) {
     return inner;
   }
@@ -143,6 +146,17 @@ function linkText(_match: string, attributes: string, label: string): string {
   // without the spaces a break added (a long URL wrapped with a `<br>`)
   const shown = decodeEntities(stripTags(label).trim());
   return !inner || shown === target || shown === href ? target : `${inner} (${target})`;
+}
+
+/** The `alt` of the first image that has one: the label of a button or logo that is only an image. */
+function imageLabel(label: string): string {
+  for (const [, attributes] of label.matchAll(/<img\b([^>]*)>/gi)) {
+    const alt = attributeValue(attributes, 'alt')?.replace(/\s+/g, ' ');
+    if (alt) {
+      return escapeHtml(alt);
+    }
+  }
+  return '';
 }
 
 const PRE = /<pre\b[^>]*>([\s\S]*?)<\/pre\s*>/gi;
