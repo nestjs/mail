@@ -159,6 +159,19 @@ describe('htmlToText()', () => {
     expect(htmlToText('<HEAD><TITLE>t</TITLE></HEAD><SCRIPT>x()</SCRIPT><Style>p{}</Style><P>Body</P>')).toBe('Body');
   });
 
+  it('leaves out the invisible padding after a preview text', () => {
+    // As react-email's `<Preview>` writes it, then as a hand-written template does
+    const reactEmail = '\u00a0\u200c\u200b\u200d\u200e\u200f\ufeff'.repeat(150);
+    expect(htmlToText(`<div style="display:none">Shipped<div>${reactEmail}</div></div><p>Hi Ada</p>`)).toBe('Shipped\n\nHi Ada');
+    expect(htmlToText(`<div>Shipped${'&#847;&zwnj;&nbsp;&#8199;&shy;'.repeat(80)}</div><p>Hi Ada</p>`)).toBe('Shipped\n\nHi Ada');
+  });
+
+  it('keeps the joiners inside emoji and words, and direction marks', () => {
+    for (const text of ['\u{1f469}\u200d\u{1f4bb} می\u200cخواهم', 'שלום\u200f \u200eAcme']) {
+      expect(htmlToText(`<p>${text}</p>`)).toBe(text);
+    }
+  });
+
   it('keeps a bare < as text, as a browser does, instead of dropping the words up to the next tag', () => {
     expect(htmlToText('<p>Orders < $50 ship in <b>3 days</b></p>')).toBe('Orders < $50 ship in 3 days');
     expect(htmlToText('<table><tr><td>We <3 you</td><td>Ada</td></tr></table>')).toBe('We <3 you Ada');

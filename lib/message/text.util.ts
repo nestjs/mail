@@ -119,7 +119,7 @@ export function htmlToText(source: string): string {
     .replace(BLOCK_END, '\n\n')
     .replace(/<(p|div|h[1-6]|table|ul|ol|blockquote)\b[^>]*>/gi, (tag) => (/^<div/i.test(tag) ? '\n' : '\n\n'));
 
-  text = decodeEntities(stripTags(text));
+  text = decodeEntities(stripTags(text)).replace(PREVIEW_PADDING, ' ');
   return text
     .split('\n')
     .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
@@ -128,6 +128,12 @@ export function htmlToText(source: string): string {
     .trim()
     .replace(SET_ASIDE, (match, index: string) => preformatted[Number(index)] ?? match);
 }
+
+/**
+ * Ten or more characters with no width, and the spaces between them: the padding templates put after
+ * the preview text. One or two may join an emoji or set the direction of a word, so they stay.
+ */
+const PREVIEW_PADDING = /(?:(?:\u034f|[\u00ad\u200b-\u200f\u2060\ufeff])[ \t\u00a0\u2007]*){10,}/g;
 
 const LINK = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
 
