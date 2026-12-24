@@ -76,6 +76,14 @@ describe('entities', () => {
 });
 
 describe('htmlToText()', () => {
+  it('decodes the arrows, stars and check marks of buttons and lists', () => {
+    expect(htmlToText('<a href="https://a.example/o/42">View order &rarr;</a>')).toBe('View order → (https://a.example/o/42)');
+    expect(htmlToText('<p>&larr; Back</p><p>&check; Paid</p><p>&starf;&starf;&star;</p><p>&minus;5&nbsp;&deg;C &le; 0</p>')).toBe(
+      '← Back\n\n✓ Paid\n\n★★☆\n\n−5 °C ≤ 0',
+    );
+    expect(htmlToText('<p>3&Prime; &rArr; 6&prime;</p>')).toBe('3″ ⇒ 6′');
+  });
+
   it('keeps the lines and indentation of a pre block', () => {
     const html =
       '<p>Your receipt:</p><pre>\nItem      Qty  Price\nT-shirt     2  &euro;30\n  <b>Total</b>      &euro;30\n</pre><p>Thanks!</p>';

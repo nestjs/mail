@@ -56,6 +56,29 @@ const NAMED_ENTITIES: Record<string, string> = {
   bdquo: '„',
   lsaquo: '‹',
   rsaquo: '›',
+  // Symbols of buttons and prices, as in `View order &rarr;`
+  larr: '←',
+  uarr: '↑',
+  rarr: '→',
+  darr: '↓',
+  harr: '↔',
+  lArr: '⇐',
+  rArr: '⇒',
+  check: '✓',
+  hearts: '♥',
+  star: '☆',
+  starf: '★',
+  minus: '−',
+  asymp: '≈',
+  ne: '≠',
+  le: '≤',
+  ge: '≥',
+  infin: '∞',
+  permil: '‰',
+  prime: '′',
+  Prime: '″',
+  dagger: '†',
+  Dagger: '‡',
 };
 
 function latin1Entities(): Record<string, string> {
@@ -64,7 +87,7 @@ function latin1Entities(): Record<string, string> {
 
 /**
  * Decodes numeric character references and the common named entities: the Latin-1 set and
- * the usual typographic ones. `&Eacute;` is É and `&eacute;` é; a name not found as written
+ * the usual typographic ones and symbols, as `&rarr;`. `&Eacute;` is É and `&eacute;` é; a name not found as written
  * is looked up in lower case, as `&AMP;` or `&MDASH;`.
  */
 export function decodeEntities(text: string): string {
