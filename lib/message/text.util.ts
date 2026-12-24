@@ -144,7 +144,7 @@ function linkText(_match: string, attributes: string, label: string): string {
   const target = href.replace(/^mailto:/i, '');
   // `href` has its entities decoded, so compare it with the label decoded too, and
   // without the spaces a break added (a long URL wrapped with a `<br>`)
-  const shown = decodeEntities(stripTags(label).trim());
+  const shown = decodeEntities(stripTags(label).trim() || inner);
   return !inner || shown === target || shown === href ? target : `${inner} (${target})`;
 }
 
