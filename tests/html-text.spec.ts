@@ -169,6 +169,21 @@ describe('htmlToText()', () => {
   it('turns table rows into lines', () => {
     expect(htmlToText('<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Dune</td><td>2</td></tr></table>')).toBe('Item Qty\nDune 2');
   });
+
+  it('keeps the terms and descriptions of a list apart', () => {
+    expect(htmlToText('<p>Hi</p><dl><dt>Order</dt><dd>42</dd><dt>Total</dt><dd>$10</dd></dl><p>Bye</p>')).toBe(
+      'Hi\n\nOrder 42\nTotal $10\n\nBye',
+    );
+    expect(htmlToText('<dl><dt>Order<dd>42<dt>Total<dd>$10</dl>')).toBe('Order 42\nTotal $10');
+  });
+
+  it('puts captions and addresses on lines of their own', () => {
+    expect(htmlToText('<table><caption>Your items</caption><tr><th>Item</th><th>Qty</th></tr></table>')).toBe('Your items\n\nItem Qty');
+    expect(htmlToText('Questions? Write to us.<address>1 Main St<br>Paris</address>Acme')).toBe(
+      'Questions? Write to us.\n\n1 Main St\nParis\n\nAcme',
+    );
+    expect(htmlToText('<main>Hello</main>Bye')).toBe('Hello\n\nBye');
+  });
 });
 
 describe('extractLinks()', () => {
