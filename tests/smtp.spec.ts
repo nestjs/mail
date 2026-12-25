@@ -367,6 +367,30 @@ describe('SmtpTransport', () => {
       expect(server.transactions).toEqual([]);
     });
 
+    it('keeps transmitting the data to a server that reads slowly', async () => {
+      await start({
+        startTls: false,
+        extensions: [], // no SIZE limit
+        reply: (c, session) => {
+          if (c === 'DATA') {
+            session.socket.on('data', () => {
+              session.socket.pause();
+              setTimeout(() => session.socket.resume(), 10);
+            });
+          }
+          return undefined;
+        },
+      });
+
+      const big = await message({ attachments: [{ filename: 'big.bin', content: Buffer.alloc(8 * 1024 * 1024, 7) }] });
+      const t = transport({ startTls: 'never', tls: undefined, auth: undefined, timeouts: { data: 500 } });
+      const started = performance.now();
+      await t.send(big, { signal: signal(), attempt: 1 });
+
+      expect(performance.now() - started).toBeGreaterThan(500);
+      expect(server.transactions).toHaveLength(1);
+    });
+
     it('gives up on a server that sends an endless line', async () => {
       const port = await rawServer((socket) => socket.write('220 '.padEnd(10_000, 'x')));
       await start();
