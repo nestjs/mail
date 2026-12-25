@@ -367,6 +367,39 @@ describe('SmtpTransport', () => {
       expect(server.transactions).toEqual([]);
     });
 
+    it('keeps transmitting the data to a server that reads slowly', async () => {
+      const pauses = 3;
+      const pauseMs = 400;
+      await start({
+        startTls: false,
+        extensions: [], // no SIZE limit
+        reply: (c, session) => {
+          if (c === 'DATA') {
+            let read = 0;
+            let paused = 0;
+            session.socket.on('data', (chunk: Buffer) => {
+              read += chunk.length;
+              // Early in the message: the rest of it can't fit in the kernel buffers
+              if (paused < pauses && read > paused * 3 * 1024 * 1024) {
+                paused++;
+                session.socket.pause();
+                setTimeout(() => session.socket.resume(), pauseMs);
+              }
+            });
+          }
+          return undefined;
+        },
+      });
+
+      const big = await message({ attachments: [{ filename: 'big.bin', content: Buffer.alloc(16 * 1024 * 1024, 7) }] });
+      const t = transport({ startTls: 'never', tls: undefined, auth: undefined, timeouts: { data: 1_000 } });
+      const started = performance.now();
+      await t.send(big, { signal: signal(), attempt: 1 });
+
+      expect(performance.now() - started).toBeGreaterThan(pauses * pauseMs - 50);
+      expect(server.transactions).toHaveLength(1);
+    });
+
     it('gives up on a server that sends an endless line', async () => {
       const port = await rawServer((socket) => socket.write('220 '.padEnd(10_000, 'x')));
       await start();

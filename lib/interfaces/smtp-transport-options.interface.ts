@@ -51,8 +51,8 @@ export interface SmtpTransportOptions {
     /** Each command's reply. Default `'1m'`. */
     command?: Duration;
     /**
-     * Transmitting the message, and then the reply to it, when servers run their
-     * filters: each may take this long. Default `'5m'`.
+     * Transmitting each chunk of the message, and then the reply to it, when servers
+     * run their filters: each may take this long. Default `'5m'`.
      */
     data?: Duration;
   };
