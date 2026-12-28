@@ -51,6 +51,8 @@ const MAX_LINE = 4096;
 const MAX_REPLY_LINES = 512;
 /** Replies that arrived without a command waiting: a well-behaved server sends at most one (421). */
 const MAX_QUEUED = 4;
+/** The message is written in chunks of this size, each with the data timeout. */
+const DATA_CHUNK_SIZE = 64 * 1024;
 const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$|\.localhost$/i;
 
 export function isLoopback(host: string): boolean {
@@ -497,9 +499,12 @@ export class SmtpConnection {
     if (reply.code !== 354) {
       throw new MailSmtpError('DATA', reply);
     }
-    // The transmission has the data timeout too: a server that stops reading would
-    // otherwise hold the send (and a pooled connection) forever
-    await this.withTimeout('data', this.options.timeouts.data, this.write(toSmtpData(data)));
+    // Each chunk has the data timeout too: a server that stops reading would otherwise
+    // hold the send (and a pooled connection) forever, while a slow one is not cut off
+    const payload = toSmtpData(data);
+    for (let i = 0; i < payload.length; i += DATA_CHUNK_SIZE) {
+      await this.withTimeout('data', this.options.timeouts.data, this.write(payload.subarray(i, i + DATA_CHUNK_SIZE)));
+    }
     reply = await this.read('data', this.options.timeouts.data);
     if (reply.code !== 250) {
       throw new MailSmtpError('DATA', reply, 'the message was refused after it was transmitted');
